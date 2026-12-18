@@ -137,6 +137,21 @@ edu-player/
 └── app/src/test/    JVM unit tests
 ```
 
+## Playback status (honest)
+
+- Stream extraction uses a **player-client fallback chain**
+  (ANDROID → IOS → TV-embed → WEB) with muxed/adaptive classification, plus
+  `visitorData` from search replayed on `/player` — this fixes the original
+  "no playable streams" bug (WEB returns `signatureCipher`-gated URLs that
+  cannot be played without a JS engine).
+- CI proves search, captions and stream-URL structure end-to-end, but
+  GitHub's datacenter IP is **bot-checked by YouTube on `/player`**
+  (`LOGIN_REQUIRED — sign in to confirm you're not a bot`); the live-player
+  test then **skips** with that reason instead of failing. On a phone with a
+  residential IP the player clients respond normally — confirm on device.
+- The patched-YouTube alternative with ReVanced as the base is built by
+  `.github/workflows/revanced-youtube.yml` (see the repository root README).
+
 ## Known limitations (honest list)
 
 - YouTube changes its internal endpoints frequently; search/playback may need

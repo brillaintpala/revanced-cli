@@ -122,3 +122,26 @@ dubbing and an in-player study assistant.
 The ReVanced CLI in this repository remains the patching toolkit; the
 management interface lives in
 [brillaintpala/revanced-manager](https://github.com/brillaintpala/revanced-manager).
+
+---
+
+## YouTube ReVanced Edu (patched base)
+
+This repository also builds **patched YouTube** using this CLI as the base,
+with custom feature patches on top of the official ReVanced patches:
+
+- Custom patches: [`edu-patches/`](edu-patches/) (GPLv3, template-based)
+- Pipeline: `.github/workflows/revanced-youtube.yml` — builds the CLI, builds
+  the official patches (from ReVanced's
+  [GitLab mirror](https://gitlab.com/revanced/revanced-patches); the GitHub
+  repo is DMCA-blocked), downloads the newest YouTube version the official
+  patches support (currently **20.21.37**), patches, verifies the launcher
+  label/signature, and uploads `youtube-revanced-edu.apk` as a workflow
+  artifact (manual runs only — the patched APK is never published as a
+  release, to avoid redistributing Google's APK).
+- Verified in CI: `Educational branding succeeded`, launcher label
+  `YouTube ReVanced Edu`, `apksigner` OK.
+
+AI features (decider, caption translation, dubbing, assistant) live in
+[`edu-player/`](edu-player/) — they need UI, network and ML runtimes that
+cannot be injected into YouTube's obfuscated bytecode.

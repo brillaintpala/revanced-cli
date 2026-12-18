@@ -103,12 +103,22 @@ jobs:
           for f in files:
               root = ET.parse(f).getroot()
               for tc in root.iter("testcase"):
+                  name = tc.get("name", "?")
+                  failed = False
                   for fail in list(tc):
                       if fail.tag in ("failure", "error"):
+                          failed = True
                           msg = (fail.get("message") or fail.text or "").strip()
                           msg = re.sub(r"\s+", " ", msg)[:900]
-                          name = tc.get("name", "?")
                           print(f"::error title=Test failure::{name} — {msg}")
+                  if failed:
+                      continue
+                  skip = tc.find("skipped")
+                  if skip is not None:
+                      msg = re.sub(r"\s+", " ", (skip.get("message") or ""))[:400]
+                      print(f"::notice title=Test skipped::{name} — {msg}")
+                  elif "Integration" in name or "integration" in name:
+                      print(f"::notice title=Integration test passed::{name}")
           PY
       - name: Upload test results
         if: always()

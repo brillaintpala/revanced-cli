@@ -40,11 +40,23 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install build tools
-        run: sdkmanager "build-tools;35.0.0" >/dev/null
+        run: |
+          set -euo pipefail
+          echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER=$(command -v sdkmanager || true)
+          fi
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error title=SDK missing::sdkmanager not found on runner"
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" "build-tools;35.0.0" > /tmp/sdkman.log 2>&1 || {
+            echo "::error title=SDK install failed::$(tail -20 /tmp/sdkman.log | tr '\n' ' ')"
+            exit 1
+          }
 
       - name: Build ReVanced CLI
         run: |

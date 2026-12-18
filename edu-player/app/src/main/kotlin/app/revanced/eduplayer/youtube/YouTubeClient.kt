@@ -184,35 +184,128 @@ class YouTubeClient(private val requestManager: RequestManager) {
     // region Playback
 
     /**
+     * InnerTube client configs for the player endpoint.
+     *
+     * The WEB client returns `signatureCipher`-gated stream URLs (undecipherable
+     * without a JS engine), which left the player with zero playable streams —
+     * the "cannot play video" bug. Mobile/embedded clients return **direct**
+     * URLs, so they are tried first with graceful fallback:
+     *   ANDROID → IOS → TV embed → WEB (last resort, ciphered formats skipped).
+     */
+    private data class PlayerClient(
+        val name: String,
+        val version: String,
+        val userAgent: String,
+        val extra: String = "",
+    )
+
+    private val playerClients = listOf(
+        PlayerClient(
+            name = "ANDROID",
+            version = "19.09.37",
+            userAgent = "com.google.android.youtube/19.09.37 (Linux; U; Android 11) gzip",
+            extra = "\"androidSdkVersion\":30,\"osName\":\"Android\",\"osVersion\":\"11\"",
+        ),
+        PlayerClient(
+            name = "IOS",
+            version = "19.09.3",
+            userAgent = "com.google.ios.youtube/19.09.3 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)",
+            extra = "\"deviceMake\":\"Apple\",\"deviceModel\":\"iPhone16,2\"",
+        ),
+        PlayerClient(
+            name = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+            version = "2.0",
+            userAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+            extra = "\"clientFormFactor\":\"UNIFORM_BOXED_WIDTH\"",
+        ),
+        PlayerClient(name = "WEB", version = CLIENT_VERSION, userAgent = USER_AGENT),
+    )
+
+    private fun playerContextJson(client: PlayerClient): String = JSONObject().apply {
+        put("context", JSONObject().apply {
+            put("client", JSONObject().apply {
+                put("clientName", client.name)
+                put("clientVersion", client.version)
+                put("hl", "en")
+                put("gl", "US")
+                if (client.extra.isNotEmpty()) {
+                    // Merge extra scalar fields into the client object.
+                    val extras = JSONObject("{${client.extra}}")
+                    val keys = extras.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        put(k, extras.get(k))
+                    }
+                }
+            })
+        })
+    }.toString()
+
+    /**
      * Fetches playback metadata: details, stream formats and caption tracks.
-     * Uses the WEB client so both progressive and DASH formats plus captions
-     * are returned in one call.
+     * Tries each InnerTube client until one yields a directly playable stream
+     * (or a DASH manifest), so playback works regardless of cipher gating.
      */
     suspend fun videoDetails(videoId: String): VideoDetails =
         withContext(Dispatchers.IO) {
-            val payload = buildString {
-                append(contextJson().dropLast(1))
-                append(",")
-                append("\"videoId\":").append(JSONObject.quote(videoId))
-                append(",\"contentCheckOk\":true,\"racyCheckOk\":true")
-                append("}")
+            var lastFailure: Throwable? = null
+            var lastDetails: VideoDetails? = null
+
+            for (client in playerClients) {
+                try {
+                    val payload = buildString {
+                        append(playerContextJson(client).dropLast(1))
+                        append(",")
+                        append("\"videoId\":").append(JSONObject.quote(videoId))
+                        append(",\"contentCheckOk\":true,\"racyCheckOk\":true")
+                        append("}")
+                    }
+
+                    val request = Request.Builder()
+                        .url("$INNERTUBE_BASE/player?prettyPrint=false")
+                        .header("User-Agent", client.userAgent)
+                        .header("Content-Type", "application/json")
+                        .header("X-Youtube-Client-Name", clientNumericName(client.name))
+                        .header("X-Youtube-Client-Version", client.version)
+                        .post(payload.jsonBody())
+                        .build()
+
+                    val body = requestManager.http(
+                        key = "yt:player:${client.name}:$videoId",
+                        request = request,
+                        timeoutMs = 20_000,
+                    ).use { it.body?.string().orEmpty() }
+
+                    val details = parsePlayerResponse(videoId, body)
+                    val playable = details.streams.any { it.url.isNotBlank() } ||
+                        details.dashUrl.isNotBlank()
+                    if (playable) return@withContext details
+                    // Keep the richest metadata seen (captions/details) for fallback.
+                    if (lastDetails == null || details.captionTracks.size > lastDetails.captionTracks.size) {
+                        lastDetails = details
+                    }
+                    lastFailure = YouTubeException(
+                        "${client.name}: response had no directly playable stream",
+                    )
+                } catch (t: Throwable) {
+                    lastFailure = t
+                }
             }
 
-            val request = Request.Builder()
-                .url("$INNERTUBE_BASE/player?prettyPrint=false")
-                .header("User-Agent", USER_AGENT)
-                .header("Content-Type", "application/json")
-                .post(payload.jsonBody())
-                .build()
-
-            val body = requestManager.http(
-                key = "yt:player:$videoId",
-                request = request,
-                timeoutMs = 20_000,
-            ).use { it.body?.string().orEmpty() }
-
-            parsePlayerResponse(videoId, body)
+            // Some clients fail playability but still return details+captions;
+            // surface those so captions/assistant keep working even if video
+            // playback is genuinely restricted for this video.
+            lastDetails?.let { if (it.streams.isNotEmpty() || it.captionTracks.isNotEmpty()) return@withContext it }
+            throw lastFailure ?: YouTubeException("All player clients failed for $videoId")
         }
+
+    private fun clientNumericName(name: String): String = when (name) {
+        "WEB" -> "1"
+        "ANDROID" -> "3"
+        "IOS" -> "5"
+        "TVHTML5_SIMPLY_EMBEDDED_PLAYER" -> "7"
+        else -> "1"
+    }
 
     internal fun parsePlayerResponse(videoId: String, json: String): VideoDetails {
         val root = JSONObject(json)
@@ -230,12 +323,17 @@ class YouTubeClient(private val requestManager: RequestManager) {
         val streaming = root.optJSONObject("streamingData")
         val streams = mutableListOf<StreamFormat>()
 
-        listOfNotNull(
-            streaming?.optJSONArray("formats"),
-            streaming?.optJSONArray("adaptiveFormats"),
-        ).forEach { arr ->
+        // "formats" are muxed (audio+video together); "adaptiveFormats" are
+        // single-track — classify per source so video-only tracks are never
+        // mistaken for playable muxed streams (silent playback bug).
+        streaming?.optJSONArray("formats")?.let { arr ->
             for (i in 0 until arr.length()) {
-                arr.optJSONObject(i)?.let { o -> parseFormat(o)?.let { streams += it } }
+                arr.optJSONObject(i)?.let { o -> parseFormat(o, fromAdaptive = false)?.let { streams += it } }
+            }
+        }
+        streaming?.optJSONArray("adaptiveFormats")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.let { o -> parseFormat(o, fromAdaptive = true)?.let { streams += it } }
             }
         }
 
@@ -270,9 +368,24 @@ class YouTubeClient(private val requestManager: RequestManager) {
         )
     }
 
-    private fun parseFormat(o: JSONObject): StreamFormat? {
-        val url = o.optString("url").takeIf { it.isNotEmpty() } ?: return null
+    private fun parseFormat(o: JSONObject, fromAdaptive: Boolean): StreamFormat? {
+        // signatureCipher-gated formats carry no direct url — unusable without a
+        // JS decipher engine, so they are skipped (mobile clients avoid them).
+        val url = o.optString("url").takeIf { it.isNotBlank() } ?: return null
         val mime = o.optString("mimeType", "")
+        val explicitAudio = o.has("hasAudio") && o.optBoolean("hasAudio", false)
+        val explicitVideo = o.has("hasVideo") && o.optBoolean("hasVideo", false)
+        val hasAudio = if (fromAdaptive) {
+            mime.startsWith("audio") || explicitAudio
+        } else {
+            true // progressive "formats" entries are always muxed
+        }
+        val hasVideo = if (fromAdaptive) {
+            mime.startsWith("video") || explicitVideo
+        } else {
+            true
+        }
+        if (!hasAudio && !hasVideo) return null
         return StreamFormat(
             itag = o.optInt("itag", 0),
             url = url,
@@ -280,8 +393,8 @@ class YouTubeClient(private val requestManager: RequestManager) {
             width = o.optInt("width", 0),
             height = o.optInt("height", 0),
             bitrate = o.optInt("bitrate", 0),
-            hasAudio = mime.startsWith("audio") || (o.optBoolean("hasAudio", false) && !o.optBoolean("hasVideo", false)) || mime.contains("mp4") && o.optInt("height", 0) > 0,
-            hasVideo = mime.startsWith("video"),
+            hasAudio = hasAudio,
+            hasVideo = hasVideo,
             contentLength = o.optLong("contentLength", 0L),
         )
     }

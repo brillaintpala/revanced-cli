@@ -20,7 +20,9 @@ val eduBrandingPatch = resourcePatch(
     name = "Educational branding",
     description = "Renames the app to \"YouTube ReVanced Edu\" so educational builds are recognizable.",
 ) {
-    compatibleWith("com.google.android.youtube")
+    // Stage 2 of the pipeline runs on the official base, whose package
+    // "Custom branding" has already renamed to app.revanced.android.youtube.
+    compatibleWith("com.google.android.youtube", "app.revanced.android.youtube")
 
     execute {
         var renamed = false

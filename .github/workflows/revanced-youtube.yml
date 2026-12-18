@@ -120,11 +120,13 @@ jobs:
             echo "::error title=Official patches build failed (rc=$RC)::${MSG}"
             exit $RC
           fi
-          OFFICIAL_RVP=$(find . -name "*.rvp" | head -1)
+          find . -name "*.rvp" -printf '%s %p\n' | while IFS= read -r l; do echo "::notice::official rvp candidate: $l"; done
+          OFFICIAL_RVP=$(find . -name "*.rvp" -printf '%s %p\n' | sort -rn | head -1 | cut -d' ' -f2-)
           if [ -z "$OFFICIAL_RVP" ]; then
             echo "::error::official patches build produced no .rvp bundle"
             exit 1
           fi
+          echo "::notice::selected official bundle: $OFFICIAL_RVP"
           echo "OFFICIAL_RVP=/tmp/official-patches/${OFFICIAL_RVP#./}" >> "$GITHUB_ENV"
           java -jar "$CLI_JAR" list-patches -p "$OFFICIAL_RVP" -b > /tmp/list-official.log 2>&1
           LRC=$?

@@ -105,7 +105,7 @@ jobs:
           java -jar "$CLI_JAR" list-patches -p "$EDU_RVP" -b > /tmp/list-edu.log 2>&1
           LRC=$?
           echo "::notice::edu list-patches rc=$LRC lines=$(wc -l < /tmp/list-edu.log)"
-          head -30 /tmp/list-edu.log | while IFS= read -r l; do echo "::notice::edu: $l"; done
+          head -10 /tmp/list-edu.log | while IFS= read -r l; do echo "::notice::edu: $l"; done
 
       - name: Fetch and build official ReVanced patches
         run: |
@@ -131,7 +131,7 @@ jobs:
           java -jar "$CLI_JAR" list-patches -p "$OFFICIAL_RVP" -b > /tmp/list-official.log 2>&1
           LRC=$?
           echo "::notice::official list-patches rc=$LRC lines=$(wc -l < /tmp/list-official.log)"
-          head -30 /tmp/list-official.log | while IFS= read -r l; do echo "::notice::official: $l"; done
+          head -10 /tmp/list-official.log | while IFS= read -r l; do echo "::notice::official: $l"; done
 
       - name: Determine supported YouTube version
         run: |
@@ -223,44 +223,57 @@ jobs:
           AAPT="$BT/aapt"
           [ -x "$AAPT" ] || AAPT="$BT/aapt2"
           echo "::notice::using $AAPT"
-          "$AAPT" dump xmltree youtube.apk AndroidManifest.xml > /tmp/xt.txt 2>/tmp/xt.err || true
-          if [ -s /tmp/xt.txt ]; then
-            grep -i "label" /tmp/xt.txt | head -6 \
-              | while IFS= read -r l; do echo "::notice::xmltree: $l"; done
-          else
-            echo "::notice::xmltree failed: $(head -3 /tmp/xt.err | tr '\n' ' ')"
-          fi
-          "$AAPT" dump --values resources youtube.apk > /tmp/res.txt 2>/tmp/res.err || true
-          if [ -s /tmp/res.txt ]; then
-            grep -iE "string/(app_name|application_label|youtube_app_name|app_title)" /tmp/res.txt \
-              | head -6 | while IFS= read -r l; do echo "::notice::res: $l"; done
-            grep -B1 ' (string[0-9]*) "YouTube"$' /tmp/res.txt | head -12 \
-              | while IFS= read -r l; do echo "::notice::exact: $l"; done
-          else
-            echo "::notice::resources dump failed: $(head -3 /tmp/res.err | tr '\n' ' ')"
-          fi
+          echo "::notice::source label: $("$AAPT" dump badging youtube.apk 2>/dev/null | grep -m1 application-label || echo unknown)"
 
       - name: Patch with ReVanced + edu patches
         run: |
+          # Two stages, so the edu patch ALWAYS applies after the official
+          # bundle (official's "Custom branding" would otherwise overwrite
+          # the edu label — apply order inside one invocation is not
+          # guaranteed to keep our patch last).
           set +e
+          echo "::notice::stage 1: official ReVanced patches"
           java -jar "$CLI_JAR" patch \
             -p "$OFFICIAL_RVP" -b \
-            -p "$EDU_RVP" -b \
-            -o youtube-revanced-edu.apk \
-            youtube.apk 2>&1 | tee /tmp/patch.log
+            -o youtube-revanced-base.apk \
+            youtube.apk 2>&1 | tee /tmp/patch1.log
           RC=${PIPESTATUS[0]}
+          if [ $RC -ne 0 ]; then
+            echo "::warning::stage 1 strict failed (rc=$RC); retrying with --force"
+            java -jar "$CLI_JAR" patch \
+              -p "$OFFICIAL_RVP" -b -f \
+              -o youtube-revanced-base.apk \
+              youtube.apk 2>&1 | tee -a /tmp/patch1.log
+            RC=${PIPESTATUS[0]}
+          fi
           set -e
           if [ $RC -ne 0 ]; then
-            echo "::warning::Strict compatibility patching failed (rc=$RC); retrying with --force"
-            java -jar "$CLI_JAR" patch \
-              -p "$OFFICIAL_RVP" -b \
-              -p "$EDU_RVP" -b \
-              -f \
-              -o youtube-revanced-edu.apk \
-              youtube.apk 2>&1 | tee -a /tmp/patch.log
+            MSG=$(tail -c 3000 /tmp/patch1.log | awk '{printf "%s%%0A", $0}')
+            echo "::error title=Stage 1 (official) failed rc=$RC::${MSG}"
+            exit $RC
           fi
-          MSG=$(tail -c 2500 /tmp/patch.log | awk '{printf "%s%%0A", $0}')
-          echo "::notice title=patch log tail::${MSG}"
+          echo "::notice::stage 1 applied patches: $(grep -c 'succeeded' /tmp/patch1.log)"
+
+          set +e
+          echo "::notice::stage 2: edu patches"
+          java -jar "$CLI_JAR" patch \
+            -p "$EDU_RVP" -b \
+            -o youtube-revanced-edu.apk \
+            youtube-revanced-base.apk 2>&1 | tee /tmp/patch2.log
+          RC=${PIPESTATUS[0]}
+          if [ $RC -ne 0 ]; then
+            echo "::warning::stage 2 strict failed (rc=$RC); retrying with --force"
+            java -jar "$CLI_JAR" patch \
+              -p "$EDU_RVP" -b -f \
+              -o youtube-revanced-edu.apk \
+              youtube-revanced-base.apk 2>&1 | tee -a /tmp/patch2.log
+            RC=${PIPESTATUS[0]}
+          fi
+          MSG=$(tail -c 1500 /tmp/patch2.log | awk '{printf "%s%%0A", $0}')
+          echo "::notice title=stage 2 log tail::${MSG}"
+          if [ $RC -ne 0 ]; then
+            exit $RC
+          fi
 
       - name: Verify patched APK
         run: |

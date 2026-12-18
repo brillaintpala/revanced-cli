@@ -121,6 +121,25 @@ jobs:
           # Release must be signed (v2+ signature present via apksigner).
           "$BUILD_TOOLS/apksigner" verify --print-certs "$RELEASE_APK" | head -3
 
+          # ── Completeness metrics: prove R8 did not hollow out the APK ──
+          CHECK="$RUNNER_TEMP/apkcheck"
+          mkdir -p "$CHECK"
+          unzip -o -q "$RELEASE_APK" "classes*.dex" -d "$CHECK"
+          REL_UNCOMPRESSED=$(unzip -l "$RELEASE_APK" | tail -1 | awk '{print $2}')
+          DEX_FILES=$(ls "$CHECK"/classes*.dex | wc -l)
+          TOTAL_CLASSES=$("$BUILD_TOOLS/dexdump" -f "$CHECK/classes.dex" \
+            | awk '/class_defs_size/{print $3; exit}')
+          # App classes survive R8 thanks to the -keep rule; count their descriptors.
+          APP_CLASSES=$(cat "$CHECK"/classes*.dex | strings \
+            | grep -oE "Lapp/revanced/eduplayer/[A-Za-z0-9/$]+;" | sort -u | wc -l)
+          if [ "${APP_CLASSES:-0}" -lt 20 ]; then
+            echo "::error title=APK suspicious::only $APP_CLASSES app class descriptors found in release dex (expected >= 20)"
+            exit 1
+          fi
+          echo "::notice title=APK metrics::release=$(stat -c%s "$RELEASE_APK")B minified " \
+            "(uncompressed=$REL_UNCOMPRESSED, dex_files=$DEX_FILES, classes_total=$TOTAL_CLASSES, app_classes=$APP_CLASSES) " \
+            "vs debug=$(stat -c%s "$DEBUG_APK")B unminified. Size difference = R8 dependency shrinking."
+
       - name: Upload APK (debug build artifact)
         uses: actions/upload-artifact@v4
         with:

@@ -68,6 +68,24 @@ jobs:
       - name: Build edu patches
         working-directory: edu-patches
         run: |
+          # Align the patches plugin with the CLI's patcher generation: the
+          # CLI (patcher 22) cannot load bundles built against patcher 21
+          # (NoClassDefFoundError: ResourcePatch).
+          META=$(curl -sf -H "Authorization: Bearer $GITHUB_TOKEN" \
+            "https://maven.pkg.github.com/revanced/registry/app/revanced/patches/app.revanced.patches.gradle.plugin/maven-metadata.xml" || true)
+          if [ -n "$META" ]; then
+            PVER=$(echo "$META" | grep -oE '<release>[^<]+' | head -1 | sed 's/<release>//')
+            [ -z "$PVER" ] && PVER=$(echo "$META" | grep -oE '<latest>[^<]+' | head -1 | sed 's/<latest>//')
+            echo "::notice::available patches plugin release: ${PVER:-none}"
+            if [ -n "$PVER" ]; then
+              sed -i "s/id(\"app.revanced.patches\") version \"[^\"]*\"/id(\"app.revanced.patches\") version \"$PVER\"/" settings.gradle.kts
+            fi
+          else
+            echo "::warning::plugin maven-metadata unavailable; using pinned plugin version"
+          fi
+          grep -n "app.revanced.patches" settings.gradle.kts \
+            | while IFS= read -r l; do echo "::notice::settings: $l"; done
+
           set +e
           ./gradlew --no-daemon build 2>&1 | tee /tmp/edu-build.log
           RC=${PIPESTATUS[0]}
@@ -84,8 +102,10 @@ jobs:
             exit 1
           fi
           echo "EDU_RVP=$PWD/$EDU_RVP" >> "$GITHUB_ENV"
-          java -jar "$CLI_JAR" list-patches -p "$EDU_RVP" -b 2>&1 \
-            | while IFS= read -r l; do echo "::notice::edu-bundle: $l"; done
+          java -jar "$CLI_JAR" list-patches -p "$EDU_RVP" -b > /tmp/list-edu.log 2>&1
+          LRC=$?
+          echo "::notice::edu list-patches rc=$LRC lines=$(wc -l < /tmp/list-edu.log)"
+          head -30 /tmp/list-edu.log | while IFS= read -r l; do echo "::notice::edu: $l"; done
 
       - name: Fetch and build official ReVanced patches
         run: |
@@ -106,8 +126,10 @@ jobs:
             exit 1
           fi
           echo "OFFICIAL_RVP=/tmp/official-patches/${OFFICIAL_RVP#./}" >> "$GITHUB_ENV"
-          java -jar "$CLI_JAR" list-patches -p "/tmp/official-patches/${OFFICIAL_RVP#./}" -b 2>&1 \
-            | head -40 | while IFS= read -r l; do echo "::notice::official-bundle: $l"; done
+          java -jar "$CLI_JAR" list-patches -p "$OFFICIAL_RVP" -b > /tmp/list-official.log 2>&1
+          LRC=$?
+          echo "::notice::official list-patches rc=$LRC lines=$(wc -l < /tmp/list-official.log)"
+          head -30 /tmp/list-official.log | while IFS= read -r l; do echo "::notice::official: $l"; done
 
       - name: Determine supported YouTube version
         run: |
@@ -223,8 +245,8 @@ jobs:
             -p "$OFFICIAL_RVP" -b \
             -p "$EDU_RVP" -b \
             -o youtube-revanced-edu.apk \
-            youtube.apk
-          RC=$?
+            youtube.apk 2>&1 | tee /tmp/patch.log
+          RC=${PIPESTATUS[0]}
           set -e
           if [ $RC -ne 0 ]; then
             echo "::warning::Strict compatibility patching failed (rc=$RC); retrying with --force"
@@ -233,8 +255,10 @@ jobs:
               -p "$EDU_RVP" -b \
               -f \
               -o youtube-revanced-edu.apk \
-              youtube.apk
+              youtube.apk 2>&1 | tee -a /tmp/patch.log
           fi
+          MSG=$(tail -c 2500 /tmp/patch.log | awk '{printf "%s%%0A", $0}')
+          echo "::notice title=patch log tail::${MSG}"
 
       - name: Verify patched APK
         run: |

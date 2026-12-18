@@ -1,3 +1,4 @@
 public final class app/revanced/patches/edu/EduPatchesKt {
 	public static final fun getEduBrandingPatch ()Lapp/revanced/patcher/patch/ResourcePatch;
 }
+

@@ -73,10 +73,8 @@ jobs:
           RC=${PIPESTATUS[0]}
           set -e
           if [ $RC -ne 0 ]; then
-            sed -n '/What went wrong/,/^\* Try:/p' /tmp/edu-build.log | head -30 \
-              | while IFS= read -r l; do echo "::error title=Edu patches build::$l"; done
-            grep -E "^e: |Plugin \[|Could not|error:" /tmp/edu-build.log | head -20 \
-              | while IFS= read -r l; do echo "::error title=Edu patches build::$l"; done
+            MSG=$(head -c 3000 /tmp/edu-build.log | awk '{printf "%s%%0A", $0}')
+            echo "::error title=Edu patches build failed (rc=$RC)::${MSG}"
             exit $RC
           fi
           find . -name "*.rvp"
@@ -96,10 +94,8 @@ jobs:
           RC=${PIPESTATUS[0]}
           set -e
           if [ $RC -ne 0 ]; then
-            sed -n '/What went wrong/,/^\* Try:/p' /tmp/official-build.log | head -30 \
-              | while IFS= read -r l; do echo "::error title=Official patches build::$l"; done
-            grep -E "^e: |Plugin \[|Could not|error:" /tmp/official-build.log | head -20 \
-              | while IFS= read -r l; do echo "::error title=Official patches build::$l"; done
+            MSG=$(head -c 3000 /tmp/official-build.log | awk '{printf "%s%%0A", $0}')
+            echo "::error title=Official patches build failed (rc=$RC)::${MSG}"
             exit $RC
           fi
           OFFICIAL_RVP=$(find . -name "*.rvp" | head -1)

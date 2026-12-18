@@ -22,7 +22,7 @@ val eduBrandingPatch = resourcePatch(
 ) {
     compatibleWith("com.google.android.youtube")
 
-    apply {
+    execute {
         var renamed = false
         var stringName: String? = null
 

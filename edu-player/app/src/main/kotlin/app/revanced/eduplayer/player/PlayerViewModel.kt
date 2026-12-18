@@ -155,9 +155,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         ),
                     )
                     gateVerdictText = when (result.verdict) {
-                        ContentGate.Verdict.EDUCATIONAL → "Educational"
-                        ContentGate.Verdict.NON_EDUCATIONAL → "Not educational"
-                        ContentGate.Verdict.UNKNOWN → "Undecided"
+                        ContentGate.Verdict.EDUCATIONAL -> "Educational"
+                        ContentGate.Verdict.NON_EDUCATIONAL -> "Not educational"
+                        ContentGate.Verdict.UNKNOWN -> "Undecided"
                     }
                     gateReason = result.reason
                     gateState = if (gate.shouldBlock(result)) {

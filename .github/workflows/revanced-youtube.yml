@@ -211,15 +211,32 @@ jobs:
 
       - name: Verify patched APK
         run: |
+          set -euo pipefail
           ls -la youtube-revanced-edu.apk
           unzip -l youtube-revanced-edu.apk | grep -E "classes.dex|AndroidManifest.xml"
           BT="$ANDROID_HOME/build-tools/35.0.0"
-          "$BT/aapt2" dump badging youtube-revanced-edu.apk | grep -E "^package:|^application-label" | head -5
+          BADGING=$("$BT/aapt2" dump badging youtube-revanced-edu.apk)
+          echo "$BADGING" | grep -E "^package:|^application-label" | head -5 \
+            | while IFS= read -r l; do echo "::notice::$l"; done
+
+          # The edu branding patch must actually rename the launcher label.
+          if echo "$BADGING" | grep -q "YouTube ReVanced Edu"; then
+            echo "::notice::branding verified: launcher label is YouTube ReVanced Edu"
+          else
+            echo "::error title=Branding missing::launcher label was not renamed. Badging said: $(echo "$BADGING" | grep application-label | head -1)"
+            exit 1
+          fi
+
           "$BT/apksigner" verify --min-sdk-version 26 youtube-revanced-edu.apk
-          echo "signature OK"
-          sha256sum youtube-revanced-edu.apk
+          echo "::notice::signature verified"
+          sha256sum youtube-revanced-edu.apk | while IFS= read -r l; do echo "::notice::$l"; done
           SIZE=$(stat -c%s youtube-revanced-edu.apk)
           echo "::notice::youtube-revanced-edu.apk size=$SIZE"
+
+          # Inspection aid for the next feature patch: candidate resource bools.
+          "$BT/aapt2" dump resources youtube-revanced-edu.apk 2>/dev/null \
+            | grep -iE "bool/.*(shorts|autoplay|home_feed|startup)" | head -15 \
+            | while IFS= read -r l; do echo "::notice::candidate $l"; done || true
 
       - name: Upload patched APK
         uses: actions/upload-artifact@v4

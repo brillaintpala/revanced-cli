@@ -92,6 +92,33 @@ jobs:
           echo "EDU_PLAYER_KEY_ALIAS=edu" >> "$GITHUB_ENV"
           echo "EDU_PLAYER_KEY_PASSWORD=android" >> "$GITHUB_ENV"
 
+      - name: Extract test failure messages
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob, re, xml.etree.ElementTree as ET
+          files = glob.glob("edu-player/app/build/test-results/testDebugUnitTest/*.xml")
+          if not files:
+              print("::notice::No test result XMLs found")
+          for f in files:
+              root = ET.parse(f).getroot()
+              for tc in root.iter("testcase"):
+                  for fail in list(tc):
+                      if fail.tag in ("failure", "error"):
+                          msg = (fail.get("message") or fail.text or "").strip()
+                          msg = re.sub(r"\s+", " ", msg)[:900]
+                          name = tc.get("name", "?")
+                          print(f"::error title=Test failure::{name} — {msg}")
+          PY
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: edu-player/app/build/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
       - name: Build APK
         working-directory: edu-player
         run: |

@@ -189,6 +189,17 @@ jobs:
           fi
           unzip -l youtube.apk | head -5
 
+      - name: Inspect source APK label
+        run: |
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          echo "::notice::source label (xmltree):"
+          "$BT/aapt2" dump xmltree youtube.apk AndroidManifest.xml 2>/dev/null \
+            | grep -i "label" | head -5 | while IFS= read -r l; do echo "::notice::$l"; done
+          echo "::notice::source label strings:"
+          "$BT/aapt2" dump --values resources youtube.apk 2>/dev/null \
+            | grep -iE " (app_name|application_label|youtube_app_name|app_title)[ =]" | head -8 \
+            | while IFS= read -r l; do echo "::notice::$l"; done || true
+
       - name: Patch with ReVanced + edu patches
         run: |
           set +e

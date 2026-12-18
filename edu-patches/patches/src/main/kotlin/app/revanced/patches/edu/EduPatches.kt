@@ -24,33 +24,45 @@ val eduBrandingPatch = resourcePatch(
 
     execute {
         var renamed = false
-        var stringName: String? = null
+        // Strings to rewrite: the conventional app_name plus whatever the
+        // manifest label actually references.
+        val stringTargets = mutableSetOf("app_name")
 
-        // 1) Inspect the application label in the manifest.
+        // 1) Manifest label. The patcher's DOM parser is NOT namespace-aware,
+        //    so the attribute shows up as nodeName "android:label" (localName
+        //    and getAttributeNS are unreliable here).
         document("AndroidManifest.xml").use { document ->
             val application = document.getElementsByTagName("application").item(0) as? Element
                 ?: error("YouTube manifest has no <application> element")
-            val label = application.getAttributeNS(ANDROID_NS, "label")
+            val attrs = application.attributes
+            var label: String? = null
+            for (i in 0 until attrs.length) {
+                val attr = attrs.item(i)
+                val n = attr.nodeName
+                if (n == "label" || n.endsWith(":label")) {
+                    label = attr.nodeValue
+                    break
+                }
+            }
             when {
-                label.isEmpty() -> Unit // No label declared; nothing to follow.
-                label.startsWith("@string/") -> stringName = label.removePrefix("@string/")
-                label.startsWith("@") -> Unit // Other resource type; handled by app_name fallback.
+                label.isNullOrEmpty() -> Unit // No label declared; string fallback below.
+                label.startsWith("@string/") -> stringTargets += label.removePrefix("@string/")
+                label.startsWith("@") -> Unit // Non-string resource; string fallback below.
                 else -> {
                     // Literal label — replace it directly.
-                    application.setAttributeNS(ANDROID_NS, "android:label", NEW_LABEL)
+                    application.setAttribute("android:label", NEW_LABEL)
                     renamed = true
                 }
             }
         }
 
-        // 2) Rewrite the referenced (or conventional) string resource.
-        val target = stringName ?: "app_name"
+        // 2) Rewrite every candidate string resource in the default values.
         if (get("res/values/strings.xml").exists()) {
             document("res/values/strings.xml").use { document ->
                 val nodes = document.getElementsByTagName("string")
                 for (i in 0 until nodes.length) {
                     val element = nodes.item(i) as? Element ?: continue
-                    if (element.getAttribute("name") == target) {
+                    if (element.getAttribute("name") in stringTargets) {
                         element.textContent = NEW_LABEL
                         renamed = true
                     }
@@ -61,7 +73,7 @@ val eduBrandingPatch = resourcePatch(
         if (!renamed) {
             error(
                 "Could not locate the application label to rename " +
-                    "(manifest label and res/values/strings.xml '$target' both unusable)",
+                    "(manifest label and res/values/strings.xml $stringTargets both unusable)",
             )
         }
     }

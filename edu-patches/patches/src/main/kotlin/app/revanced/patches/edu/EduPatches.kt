@@ -70,6 +70,21 @@ val eduBrandingPatch = resourcePatch(
             }
         }
 
+        // 3) Last resort: rewrite any default string whose value is exactly
+        //    "YouTube" (the launcher label almost always is one of them).
+        if (!renamed && get("res/values/strings.xml").exists()) {
+            document("res/values/strings.xml").use { document ->
+                val nodes = document.getElementsByTagName("string")
+                for (i in 0 until nodes.length) {
+                    val element = nodes.item(i) as? Element ?: continue
+                    if (element.textContent?.trim() == "YouTube") {
+                        element.textContent = NEW_LABEL
+                        renamed = true
+                    }
+                }
+            }
+        }
+
         if (!renamed) {
             error(
                 "Could not locate the application label to rename " +

@@ -84,6 +84,8 @@ jobs:
             exit 1
           fi
           echo "EDU_RVP=$PWD/$EDU_RVP" >> "$GITHUB_ENV"
+          java -jar "$CLI_JAR" list-patches -p "$EDU_RVP" -b 2>&1 \
+            | while IFS= read -r l; do echo "::notice::edu-bundle: $l"; done
 
       - name: Fetch and build official ReVanced patches
         run: |
@@ -104,6 +106,8 @@ jobs:
             exit 1
           fi
           echo "OFFICIAL_RVP=/tmp/official-patches/${OFFICIAL_RVP#./}" >> "$GITHUB_ENV"
+          java -jar "$CLI_JAR" list-patches -p "/tmp/official-patches/${OFFICIAL_RVP#./}" -b 2>&1 \
+            | head -40 | while IFS= read -r l; do echo "::notice::official-bundle: $l"; done
 
       - name: Determine supported YouTube version
         run: |
@@ -192,13 +196,25 @@ jobs:
       - name: Inspect source APK label
         run: |
           BT="$ANDROID_HOME/build-tools/35.0.0"
-          echo "::notice::source label (xmltree):"
-          "$BT/aapt2" dump xmltree youtube.apk AndroidManifest.xml 2>/dev/null \
-            | grep -i "label" | head -5 | while IFS= read -r l; do echo "::notice::$l"; done
-          echo "::notice::source label strings:"
-          "$BT/aapt2" dump --values resources youtube.apk 2>/dev/null \
-            | grep -iE " (app_name|application_label|youtube_app_name|app_title)[ =]" | head -8 \
-            | while IFS= read -r l; do echo "::notice::$l"; done || true
+          AAPT="$BT/aapt"
+          [ -x "$AAPT" ] || AAPT="$BT/aapt2"
+          echo "::notice::using $AAPT"
+          "$AAPT" dump xmltree youtube.apk AndroidManifest.xml > /tmp/xt.txt 2>/tmp/xt.err || true
+          if [ -s /tmp/xt.txt ]; then
+            grep -i "label" /tmp/xt.txt | head -6 \
+              | while IFS= read -r l; do echo "::notice::xmltree: $l"; done
+          else
+            echo "::notice::xmltree failed: $(head -3 /tmp/xt.err | tr '\n' ' ')"
+          fi
+          "$AAPT" dump --values resources youtube.apk > /tmp/res.txt 2>/tmp/res.err || true
+          if [ -s /tmp/res.txt ]; then
+            grep -iE "string/(app_name|application_label|youtube_app_name|app_title)" /tmp/res.txt \
+              | head -6 | while IFS= read -r l; do echo "::notice::res: $l"; done
+            grep -B1 ' (string[0-9]*) "YouTube"$' /tmp/res.txt | head -12 \
+              | while IFS= read -r l; do echo "::notice::exact: $l"; done
+          else
+            echo "::notice::resources dump failed: $(head -3 /tmp/res.err | tr '\n' ' ')"
+          fi
 
       - name: Patch with ReVanced + edu patches
         run: |

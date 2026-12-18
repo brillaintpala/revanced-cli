@@ -98,8 +98,7 @@ class RequestManagerTest {
     @Test
     fun `high priority jumps ahead of low priority when queued`() = runBlocking {
         val rm = RequestManager()
-        val order = mutableListOf<String>()
-        val lock = Any()
+        val dispatchOrder = mutableListOf<String>()
 
         // Saturate the window so everything queues.
         val saturate = (1..RequestManager.EFFECTIVE_LIMIT).map { i ->
@@ -109,14 +108,21 @@ class RequestManagerTest {
         }
         delay(120) // all saturating requests dispatched → window full
 
+        // Observe DISPATCH order (the queue's actual contract). Execution order
+        // of instant work blocks across Dispatchers.IO threads is intentionally
+        // not asserted — that is a thread-pool property, not a queue property.
+        rm.dispatchListener = { key, _ ->
+            synchronized(dispatchOrder) { dispatchOrder += key }
+        }
+
         val low = async {
             rm.execute("low-1", RequestManager.Priority.LOW, deduplicate = false) {
-                synchronized(lock) { order += "low" }
+                delay(5)
             }
         }
         val high = async {
             rm.execute("high-1", RequestManager.Priority.HIGH, deduplicate = false) {
-                synchronized(lock) { order += "high" }
+                delay(5)
             }
         }
 
@@ -124,10 +130,18 @@ class RequestManagerTest {
             low.await()
             high.await()
         }
-        // Both must complete; when they run, HIGH must precede LOW.
-        synchronized(lock) {
-            assertTrue("order=$order", order.indexOf("high") < order.indexOf("low"))
-        }
+
+        val finalOrder = synchronized(dispatchOrder) { dispatchOrder.toList() }
+        val highIndex = finalOrder.indexOf("high-1")
+        val lowIndex = finalOrder.indexOf("low-1")
+        assertTrue("high-1 never dispatched: $finalOrder", highIndex >= 0)
+        assertTrue("low-1 never dispatched: $finalOrder", lowIndex >= 0)
+        assertTrue(
+            "HIGH must leave the queue before LOW; dispatch order=$finalOrder",
+            highIndex < lowIndex,
+        )
+        assertTrue(low.isCompleted && high.isCompleted)
+        rm.dispatchListener = null
         saturate.forEach { it.cancel() }
     }
 

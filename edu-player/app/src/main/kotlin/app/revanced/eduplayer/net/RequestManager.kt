@@ -123,7 +123,9 @@ class RequestManager {
                     delay(waitMs)
                     continue
                 }
-                val item = synchronized(queueLock) { queue.removeFirstOrNull() } ?: continue
+                val item = synchronized(queueLock) {
+                    if (queue.isEmpty()) null else queue.removeFirst()
+                } ?: continue
                 recordDispatch()
                 publishStats()
                 launchAttempt(item)

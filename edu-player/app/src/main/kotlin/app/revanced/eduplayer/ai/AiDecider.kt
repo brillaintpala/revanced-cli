@@ -107,6 +107,47 @@ class AiDecider(
         const val FALLBACK_MODEL = "meta/llama-3.1-8b-instruct"
 
         /**
+         * Picks the best single model for [task] from [models] using the mandated
+         * priority: availability → latency → size (with a quality floor) → id.
+         * Static so the ranking contract is unit-testable without Android.
+         */
+        fun selectModelsStatic(models: List<ModelInfo>, task: Task): String {
+            val capability = taskCapability(task)
+            val candidates = models.filter {
+                capability in it.capabilities && it.availability != Availability.UNAVAILABLE
+            }
+            val best = candidates.minWithOrNull(
+                compareBy<ModelInfo>(
+                    // 1. Availability first: known-available beats unknown.
+                    { if (it.availability == Availability.AVAILABLE) 0 else 1 },
+                    // 2. Lowest observed latency.
+                    { it.latencyMs ?: Double.MAX_VALUE },
+                    // 3. Smallest *suitable* model: only after latency, and never
+                    //    below a quality floor for text work (a 1b toy model loses
+                    //    to an 8b one with equal latency).
+                    { qualityFloorPenalty(task, it) },
+                    { it.sizeB ?: Double.MAX_VALUE },
+                    // 4. Stable tiebreak.
+                    { it.id },
+                ),
+            )
+            return best?.id ?: FALLBACK_MODEL
+        }
+
+        /**
+         * Penalty added to the sort key so tiny models are not chosen blindly:
+         * text/translation tasks below ~1B parameters sort after larger peers.
+         */
+        private fun qualityFloorPenalty(task: Task, model: ModelInfo): Int {
+            val floor = when (task) {
+                Task.TEXT, Task.GATE, Task.TRANSLATION, Task.CAPTIONING -> 1.0
+                Task.SPEECH -> 0.0 // TTS models are typically small by design.
+            }
+            val size = model.sizeB ?: return 0 // unknown size: no penalty, ranked by latency
+            return if (size < floor) 1 else 0
+        }
+
+        /**
          * Heuristic capability inference from model ids.
          * NVIDIA's catalogue does not expose a machine-readable capability matrix on
          * `GET /models`, so id semantics are the honest available signal — combined
@@ -269,44 +310,10 @@ class AiDecider(
     /**
      * Picks the best model per task using the mandated priority:
      * availability → latency → size → quality-proxy → free-tier fit.
+     * Delegates to the static, unit-tested implementation.
      */
-    fun selectModels(models: List<ModelInfo>): Map<Task, String> {
-        return Task.entries.associateWith { task ->
-            val capability = taskCapability(task)
-            val candidates = models.filter {
-                capability in it.capabilities && it.availability != Availability.UNAVAILABLE
-            }
-            val best = candidates.minWithOrNull(
-                compareBy<ModelInfo>(
-                    // 1. Availability first: known-available beats unknown.
-                    { if (it.availability == Availability.AVAILABLE) 0 else 1 },
-                    // 2. Lowest observed latency.
-                    { it.latencyMs ?: Double.MAX_VALUE },
-                    // 3. Smallest *suitable* model: only after latency, and never
-                    //    below a quality floor for text work (a 1b toy model loses
-                    //    to an 8b one with equal latency).
-                    { qualityFloorPenalty(task, it) },
-                    { it.sizeB ?: Double.MAX_VALUE },
-                    // 4. Stable tiebreak.
-                    { it.id },
-                ),
-            )
-            best?.id ?: FALLBACK_MODEL
-        }
-    }
-
-    /**
-     * Penalty added to the sort key so tiny models are not chosen blindly:
-     * text/translation tasks below ~1B parameters sort after larger peers.
-     */
-    private fun qualityFloorPenalty(task: Task, model: ModelInfo): Int {
-        val floor = when (task) {
-            Task.TEXT, Task.GATE, Task.TRANSLATION, Task.CAPTIONING -> 1.0
-            Task.SPEECH -> 0.0 // TTS models are typically small by design.
-        }
-        val size = model.sizeB ?: return 0 // unknown size: no penalty, ranked by latency
-        return if (size < floor) 1 else 0
-    }
+    fun selectModels(models: List<ModelInfo>): Map<Task, String> =
+        Task.entries.associateWith { task -> selectModelsStatic(models, task) }
 
     /** Current model for [task], falling back to the auto-selected one. */
     fun modelFor(task: Task): String {

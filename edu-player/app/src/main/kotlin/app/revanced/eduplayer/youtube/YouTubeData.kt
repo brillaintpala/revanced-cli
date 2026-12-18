@@ -49,6 +49,8 @@ data class VideoDetails(
     val captionTracks: List<CaptionTrack>,
     /** Progressive/adaptive stream URLs by itag for ExoPlayer. */
     val streams: List<StreamFormat>,
+    /** DASH manifest URL — used when no progressive (audio+video) stream exists. */
+    val dashUrl: String = "",
 )
 
 data class StreamFormat(

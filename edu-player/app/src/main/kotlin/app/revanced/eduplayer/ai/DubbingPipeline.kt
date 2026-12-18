@@ -62,9 +62,8 @@ class DubbingPipeline(
     private val cacheDir: File
         get() = File(settings.cacheRoot, "dub_segments").apply { mkdirs() }
 
-    @Volatile
-    var currentPlan: DubPlan? = null
-        private set
+    private val _currentPlan = kotlinx.coroutines.flow.MutableStateFlow<DubPlan?>(null)
+    val currentPlan: kotlinx.coroutines.flow.StateFlow<DubPlan?> = _currentPlan
 
     private val _state = kotlinx.coroutines.flow.MutableStateFlow<State>(State.IDLE)
     val state: kotlinx.coroutines.flow.StateFlow<State> = _state
@@ -138,13 +137,13 @@ class DubbingPipeline(
                 DubPlan(videoId, targetLanguage, segments, State.READY, "Ready")
             }
         }
-        currentPlan = plan
+        _currentPlan.value = plan
         return plan
     }
 
     private fun fail(videoId: String, language: String, message: String): DubPlan {
         val plan = DubPlan(videoId, language, emptyList(), State.FAILED, message)
-        currentPlan = plan
+        _currentPlan.value = plan
         _state.value = State.FAILED
         _progress.value = message
         return plan
@@ -215,7 +214,7 @@ class DubbingPipeline(
 
     /** Called when playback ends or the user switches videos. */
     fun clear() {
-        currentPlan = null
+        _currentPlan.value = null
         _state.value = State.IDLE
         _progress.value = ""
     }

@@ -32,6 +32,15 @@ class SettingsRepository(context: Context) {
     private val prefs: SharedPreferences =
         appContext.getSharedPreferences("edu_player_settings", Context.MODE_PRIVATE)
 
+    /**
+     * Compose-visible revision counter. Every setter bumps it so composables
+     * that read `revision` re-render when a setting changes (chips, switches,
+     * radios are plain SharedPreferences values otherwise).
+     */
+    private val _revision = kotlinx.coroutines.flow.MutableStateFlow(0)
+    val revision: kotlinx.coroutines.flow.StateFlow<Int> = _revision
+    private fun bump() { _revision.value++ }
+
     // region NVIDIA API
 
     var apiKey: String?
@@ -39,6 +48,7 @@ class SettingsRepository(context: Context) {
         set(value) {
             securePrefs.edit().putString(KEY_API_KEY, value?.trim()?.takeIf { it.isNotEmpty() }).apply()
             _apiKeyConfigured.value = apiKey != null
+            bump()
         }
 
     private val _apiKeyConfigured = MutableStateFlow(apiKey != null)
@@ -56,17 +66,17 @@ class SettingsRepository(context: Context) {
     /** Raw JSON of the last successful model-list fetch (the "last known working configuration"). */
     var modelCacheJson: String?
         get() = prefs.getString(KEY_MODEL_CACHE, null)
-        set(value) = prefs.edit().putString(KEY_MODEL_CACHE, value).apply()
+        set(value) { prefs.edit().putString(KEY_MODEL_CACHE, value).apply(); bump() }
 
     /** Epoch millis of the last successful model refresh; drives the 24 h automatic refresh. */
     var modelLastRefreshMs: Long
         get() = prefs.getLong(KEY_MODEL_REFRESH, 0L)
-        set(value) = prefs.edit().putLong(KEY_MODEL_REFRESH, value).apply()
+        set(value) { prefs.edit().putLong(KEY_MODEL_REFRESH, value).apply(); bump() }
 
     /** JSON map of per-task model selections chosen by the Decider. */
     var modelSelectionJson: String?
         get() = prefs.getString(KEY_MODEL_SELECTION, null)
-        set(value) = prefs.edit().putString(KEY_MODEL_SELECTION, value).apply()
+        set(value) { prefs.edit().putString(KEY_MODEL_SELECTION, value).apply(); bump() }
 
     // endregion
 
@@ -78,7 +88,7 @@ class SettingsRepository(context: Context) {
      */
     var contentGateMode: String
         get() = prefs.getString(KEY_GATE_MODE, MODE_GATE) ?: MODE_GATE
-        set(value) = prefs.edit().putString(KEY_GATE_MODE, value).apply()
+        set(value) { prefs.edit().putString(KEY_GATE_MODE, value).apply(); bump() }
 
     // endregion
 
@@ -86,38 +96,38 @@ class SettingsRepository(context: Context) {
 
     var captionsEnabled: Boolean
         get() = prefs.getBoolean(KEY_CAPTIONS_ON, true)
-        set(value) = prefs.edit().putBoolean(KEY_CAPTIONS_ON, value).apply()
+        set(value) { prefs.edit().putBoolean(KEY_CAPTIONS_ON, value).apply(); bump() }
 
     /** BCP-47 code of the user's primary learning language (translation target). */
     var targetLanguage: String
         get() = prefs.getString(KEY_TARGET_LANG, "en") ?: "en"
-        set(value) = prefs.edit().putString(KEY_TARGET_LANG, value).apply()
+        set(value) { prefs.edit().putString(KEY_TARGET_LANG, value).apply(); bump() }
 
     /** Automatically pick target language from device locale when supported. */
     var autoTargetLanguage: Boolean
         get() = prefs.getBoolean(KEY_AUTO_LANG, false)
-        set(value) = prefs.edit().putBoolean(KEY_AUTO_LANG, value).apply()
+        set(value) { prefs.edit().putBoolean(KEY_AUTO_LANG, value).apply(); bump() }
 
     /** Show the original caption line above the translated line. */
     var showOriginalCaption: Boolean
         get() = prefs.getBoolean(KEY_CAP_ORIGINAL, true)
-        set(value) = prefs.edit().putBoolean(KEY_CAP_ORIGINAL, value).apply()
+        set(value) { prefs.edit().putBoolean(KEY_CAP_ORIGINAL, value).apply(); bump() }
 
     var captionFontScale: Float
         get() = prefs.getFloat(KEY_CAP_FONT_SCALE, 1.0f)
-        set(value) = prefs.edit().putFloat(KEY_CAP_FONT_SCALE, value).apply()
+        set(value) { prefs.edit().putFloat(KEY_CAP_FONT_SCALE, value).apply(); bump() }
 
     var captionPositionBottom: Float
         get() = prefs.getFloat(KEY_CAP_POSITION, 0.18f)
-        set(value) = prefs.edit().putFloat(KEY_CAP_POSITION, value).apply()
+        set(value) { prefs.edit().putFloat(KEY_CAP_POSITION, value).apply(); bump() }
 
     var captionTextColor: Int
         get() = prefs.getInt(KEY_CAP_TEXT_COLOR, 0xFFFFFFFF.toInt())
-        set(value) = prefs.edit().putInt(KEY_CAP_TEXT_COLOR, value).apply()
+        set(value) { prefs.edit().putInt(KEY_CAP_TEXT_COLOR, value).apply(); bump() }
 
     var captionBackgroundColor: Int
         get() = prefs.getInt(KEY_CAP_BG_COLOR, 0xA0000000.toInt())
-        set(value) = prefs.edit().putInt(KEY_CAP_BG_COLOR, value).apply()
+        set(value) { prefs.edit().putInt(KEY_CAP_BG_COLOR, value).apply(); bump() }
 
     // endregion
 
@@ -125,16 +135,16 @@ class SettingsRepository(context: Context) {
 
     var dubbingEnabled: Boolean
         get() = prefs.getBoolean(KEY_DUB_ON, false)
-        set(value) = prefs.edit().putBoolean(KEY_DUB_ON, value).apply()
+        set(value) { prefs.edit().putBoolean(KEY_DUB_ON, value).apply(); bump() }
 
     /** "original" | "translated_captions" | "dubbed_audio" | "dubbed_captions". */
     var audioTrackMode: String
         get() = prefs.getString(KEY_AUDIO_MODE, "original") ?: "original"
-        set(value) = prefs.edit().putString(KEY_AUDIO_MODE, value).apply()
+        set(value) { prefs.edit().putString(KEY_AUDIO_MODE, value).apply(); bump() }
 
     var dubLanguage: String
         get() = prefs.getString(KEY_DUB_LANG, "en") ?: "en"
-        set(value) = prefs.edit().putString(KEY_DUB_LANG, value).apply()
+        set(value) { prefs.edit().putString(KEY_DUB_LANG, value).apply(); bump() }
 
     // endregion
 
@@ -146,11 +156,16 @@ class SettingsRepository(context: Context) {
 
     var searchHistory: Set<String>
         get() = prefs.getStringSet(KEY_SEARCH_HISTORY, emptySet())?.toSet() ?: emptySet()
-        set(value) = prefs.edit().putStringSet(KEY_SEARCH_HISTORY, value).apply()
+        set(value) { prefs.edit().putStringSet(KEY_SEARCH_HISTORY, value).apply(); bump() }
 
     var watchHistory: Set<String>
         get() = prefs.getStringSet(KEY_WATCH_HISTORY, emptySet())?.toSet() ?: emptySet()
-        set(value) = prefs.edit().putStringSet(KEY_WATCH_HISTORY, value).apply()
+        set(value) { prefs.edit().putStringSet(KEY_WATCH_HISTORY, value).apply(); bump() }
+
+    /** Local playlists as JSON: {"Name": ["id|title|channel|dur|thumb", ...]}. */
+    var playlistsJson: String
+        get() = prefs.getString(KEY_PLAYLISTS, "{}") ?: "{}"
+        set(value) { prefs.edit().putString(KEY_PLAYLISTS, value).apply(); bump() }
 
     // endregion
 
@@ -203,6 +218,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_DUB_LANG = "dub_language"
         private const val KEY_SEARCH_HISTORY = "search_history"
         private const val KEY_WATCH_HISTORY = "watch_history"
+        private const val KEY_PLAYLISTS = "playlists_json"
 
         const val MODE_GATE = "gate"
         const val MODE_INFORM = "inform"

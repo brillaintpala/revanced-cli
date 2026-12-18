@@ -229,8 +229,10 @@ class RequestManager {
     private fun enqueue(item: Queued) {
         synchronized(queueLock) {
             queue.addLast(item)
-            // Highest priority first, FIFO within the same priority.
-            val sorted = queue.sortedWith(compareBy({ -it.priority.ordinal }, { it.enqueuedAt }))
+            // Highest priority first (HIGH has ordinal 0), FIFO within the same priority.
+            val sorted = queue.sortedWith(
+                compareBy({ it.priority.ordinal }, { it.enqueuedAt }),
+            )
             queue.clear()
             sorted.forEach { queue.addLast(it) }
         }

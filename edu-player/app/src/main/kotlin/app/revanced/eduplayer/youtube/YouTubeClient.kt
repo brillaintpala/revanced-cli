@@ -265,6 +265,8 @@ class YouTubeClient(private val requestManager: RequestManager) {
             lengthSeconds = details.optLong("lengthSeconds", 0L),
             captionTracks = captionTracks,
             streams = streams,
+            dashUrl = streaming?.optString("dashManifestUrl", "")
+                ?: streaming?.optString("hlsManifestUrl", "") ?: "",
         )
     }
 

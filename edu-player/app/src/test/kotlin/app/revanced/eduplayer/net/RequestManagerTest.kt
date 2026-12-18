@@ -5,12 +5,10 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -237,18 +235,22 @@ class RequestManagerTest {
     }
 
     @Test
-    fun `http helper surfaces 429 as rate limit error`() = runBlocking {
+    fun `http helper surfaces 429 as rate limit error after retries`() = runBlocking {
         val server = okhttp3.mockwebserver.MockWebServer()
         server.start()
         try {
-            server.enqueue(
-                okhttp3.mockwebserver.MockResponse()
-                    .setResponseCode(429)
-                    .setHeader("Retry-After", "3"),
-            )
+            // 429s are retryable by design: queue enough responses for the full
+            // retry chain (1 initial + MAX_RETRIES) so the final error surfaces.
+            repeat(RequestManager.MAX_RETRIES + 1) {
+                server.enqueue(
+                    okhttp3.mockwebserver.MockResponse()
+                        .setResponseCode(429)
+                        .setHeader("Retry-After", "1"),
+                )
+            }
             val rm = RequestManager()
             val error = runCatching {
-                rm.execute("http-429", deduplicate = false, timeoutMs = 30_000) {
+                rm.execute("http-429", deduplicate = false, timeoutMs = 60_000) {
                     val call = rm.client.newCall(
                         Request.Builder().url(server.url("/limited")).get().build(),
                     )
@@ -262,8 +264,9 @@ class RequestManagerTest {
                 }
             }.exceptionOrNull()
 
-            assertTrue(error is RequestManager.RateLimitException)
-            assertEquals(3_000L, (error as RequestManager.RateLimitException).retryAfterMs)
+            assertTrue("expected RateLimitException, got $error", error is RequestManager.RateLimitException)
+            assertEquals(1_000L, (error as RequestManager.RateLimitException).retryAfterMs)
+            assertTrue("all attempts should have hit the mock", server.requestCount >= 2)
         } finally {
             server.shutdown()
         }
@@ -271,14 +274,4 @@ class RequestManagerTest {
 
     // endregion
 
-    init {
-        // OkHttpClient instances created in tests share threads; nothing global.
-        @Suppress("UNUSED_EXPRESSION")
-        OkHttpClient.Builder().build().dispatcher.executorService.let {
-            it.shutdown()
-            true
-        }
-        @Suppress("UNUSED_EXPRESSION")
-        TimeUnit.SECONDS
-    }
 }

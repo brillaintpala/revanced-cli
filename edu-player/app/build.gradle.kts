@@ -124,4 +124,6 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Real org.json for JVM tests — shadows Android's stubbed (no-op) org.json.
+    testImplementation("org.json:json:20240303")
 }

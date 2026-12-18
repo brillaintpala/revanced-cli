@@ -105,3 +105,20 @@ You can find the documentation of ReVanced CLI [here](/docs).
 ReVanced CLI is licensed under the GPLv3 license. Please see the [license file](LICENSE) for more information.
 [tl;dr](https://www.tldrlegal.com/license/gnu-general-public-license-v3-gpl-3) you may copy, distribute and modify ReVanced CLI as long as you track changes/dates in source files.
 Any modifications to ReVanced CLI must also be made available under the GPL, along with build & install instructions.
+
+---
+
+## ReVanced Edu Player
+
+This repository also hosts **[`edu-player/`](edu-player/)** — a YouTube-only
+educational Android player (lectures, JEE/NEET prep, tutorials) with an
+NVIDIA **AI Decider** model manager, multilingual caption translation, AI
+dubbing and an in-player study assistant.
+
+- Source & docs: [`edu-player/README.md`](edu-player/README.md)
+- Releases (APK): [`edu-player-v*` tags](../../releases)
+- CI: `.github/workflows/edu-player.yml`
+
+The ReVanced CLI in this repository remains the patching toolkit; the
+management interface lives in
+[brillaintpala/revanced-manager](https://github.com/brillaintpala/revanced-manager).

@@ -1,5 +1,7 @@
 package app.revanced.eduplayer.ai
 
+import app.revanced.eduplayer.net.jsonBody
+
 import android.content.Context
 import app.revanced.eduplayer.data.SettingsRepository
 import app.revanced.eduplayer.net.RequestManager
@@ -190,7 +192,7 @@ class AiDecider(
                 request = request,
             )
 
-            val body = response.use { it.body.string() }
+            val body = response.use { it.body?.string().orEmpty() }
             val arr = JSONObject(body).getJSONArray("data")
             val fetched = (0 until arr.length()).map { i ->
                 val o = arr.getJSONObject(i)
@@ -349,7 +351,7 @@ class AiDecider(
             .url("$base/chat/completions")
             .header("Authorization", "Bearer ${settings.apiKey ?: ""}")
             .header("Content-Type", "application/json")
-            .post(okhttp3.RequestBody.toRequestBody(payload.toString().toByteArray()))
+            .post(payload.toString().jsonBody())
             .build()
 
         val started = System.currentTimeMillis()
@@ -363,7 +365,7 @@ class AiDecider(
             )
             val elapsed = System.currentTimeMillis() - started
             val code = response.code
-            val body = response.use { it.body.string().take(500) }
+            val body = response.use { it.body?.string().orEmpty().take(500) }
 
             when {
                 code == 404 || code == 410 ||

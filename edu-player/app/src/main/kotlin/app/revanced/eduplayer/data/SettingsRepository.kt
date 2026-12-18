@@ -138,6 +138,10 @@ class SettingsRepository(context: Context) {
 
     // endregion
 
+    /** App cache root for dubbing audio segments and other large temporaries. */
+    val cacheRoot: java.io.File
+        get() = java.io.File(appContext.cacheDir, "edu_player").apply { mkdirs() }
+
     // region History
 
     var searchHistory: Set<String>

@@ -1,6 +1,5 @@
 package app.revanced.eduplayer.net
 
-import app.revanced.eduplayer.data.SettingsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -10,14 +9,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import okhttp3.Call
-import okhttp3.Callback
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
 import java.util.ArrayDeque
-import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -38,7 +35,7 @@ import java.util.concurrent.atomic.AtomicLong
  *
  * Nothing else in the app is allowed to call the AI API directly.
  */
-class RequestManager(private val settings: SettingsRepository) {
+class RequestManager {
 
     enum class Priority { HIGH, NORMAL, LOW }
 
@@ -53,8 +50,6 @@ class RequestManager(private val settings: SettingsRepository) {
 
     data class LogEntry(val timeMs: Long, val key: String, val message: String)
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
     companion object {
         /** Hard product limit. */
         const val RPM_LIMIT = 30
@@ -68,20 +63,27 @@ class RequestManager(private val settings: SettingsRepository) {
         const val MAX_BACKOFF_MS = 30_000L
         const val DEFAULT_TIMEOUT_MS = 30_000L
         const val MAX_LOG_ENTRIES = 50
+        private const val IDLE_POLL_MS = 50L
     }
 
     class RateLimitException(message: String, val retryAfterMs: Long?) : IOException(message)
     class ServerException(val code: Int, message: String) : IOException(message)
+
+    /** Wraps 4xx responses that will not improve with retries. */
+    class NonRetryableException(cause: Throwable) : IOException(cause)
 
     private data class Queued(
         val key: String,
         val priority: Priority,
         val attempt: Int,
         val enqueuedAt: Long,
-        val dedupKey: String?,
-        val block: suspend () -> Unit,
-        val deferred: CompletableDeferred<Unit>,
+        val timeoutMs: Long,
+        /** Returns the completed value; failures propagate for retry handling. */
+        val work: suspend () -> Any?,
+        val deferred: CompletableDeferred<Any?>,
     )
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val queueLock = Any()
     private val queue = ArrayDeque<Queued>()
@@ -106,14 +108,37 @@ class RequestManager(private val settings: SettingsRepository) {
         .writeTimeout(30, TimeUnit.SECONDS)
         .build()
 
+    init {
+        // Single dispatcher loop: drains the priority queue as RPM slots free up,
+        // hands execution to the pool so slow calls never stall the queue.
+        scope.launch {
+            while (true) {
+                val hasWork = synchronized(queueLock) { queue.isNotEmpty() }
+                if (!hasWork) {
+                    delay(IDLE_POLL_MS)
+                    continue
+                }
+                val waitMs = timeUntilSlot()
+                if (waitMs > 0) {
+                    delay(waitMs)
+                    continue
+                }
+                val item = synchronized(queueLock) { queue.removeFirstOrNull() } ?: continue
+                recordDispatch()
+                publishStats()
+                launchAttempt(item)
+            }
+        }
+    }
+
     // region Public API
 
     /**
-     * Executes [block] under the RPM budget.
+     * Executes [work] under the RPM budget.
      *
      * @param key stable identifier used for de-duplication and logging (e.g. "translate:videoId").
      * @param priority user-initiated work (HIGH) jumps the queue.
-     * @param timeoutMs overall deadline for the attempt chain.
+     * @param timeoutMs per-attempt deadline.
      * @param deduplicate when true, concurrent calls with the same [key] share one execution.
      */
     suspend fun <T> execute(
@@ -121,7 +146,7 @@ class RequestManager(private val settings: SettingsRepository) {
         priority: Priority = Priority.NORMAL,
         timeoutMs: Long = DEFAULT_TIMEOUT_MS,
         deduplicate: Boolean = true,
-        block: suspend () -> T,
+        work: suspend () -> T,
     ): T {
         val dedupKey = if (deduplicate) key else null
         if (dedupKey != null) {
@@ -133,38 +158,29 @@ class RequestManager(private val settings: SettingsRepository) {
         }
 
         val deferred = CompletableDeferred<T>()
-        val unitDeferred = CompletableDeferred<Unit>()
         if (dedupKey != null) inFlight[dedupKey] = deferred
 
-        val queued = Queued(
-            key = key,
-            priority = priority,
-            attempt = 0,
-            enqueuedAt = System.currentTimeMillis(),
-            dedupKey = dedupKey,
-            block = {
-                try {
-                    val result = kotlinx.coroutines.withTimeout(timeoutMs) { block() }
-                    @Suppress("UNCHECKED_CAST")
-                    (deferred as CompletableDeferred<Any?>).complete(result)
-                    unitDeferred.complete(Unit)
-                } catch (t: Throwable) {
-                    deferred.completeExceptionally(t)
-                    unitDeferred.completeExceptionally(t)
-                    throw t
-                }
-            },
-            deferred = unitDeferred,
-        )
+        val erasedWork: suspend () -> Any? = { work() }
+        @Suppress("UNCHECKED_CAST")
+        val erasedDeferred = deferred as CompletableDeferred<Any?>
 
-        enqueue(queued)
+        enqueue(
+            Queued(
+                key = key,
+                priority = priority,
+                attempt = 0,
+                enqueuedAt = System.currentTimeMillis(),
+                timeoutMs = timeoutMs,
+                work = erasedWork,
+                deferred = erasedDeferred,
+            ),
+        )
 
         try {
             return deferred.await()
         } catch (e: CancellationException) {
             // Caller went away: drop the queued entry if it never dispatched.
-            cancelQueued(queued)
-            if (dedupKey != null) inFlight.remove(dedupKey, deferred)
+            cancelQueued { it.deferred === erasedDeferred }
             throw e
         } finally {
             if (dedupKey != null) inFlight.remove(dedupKey, deferred)
@@ -181,30 +197,25 @@ class RequestManager(private val settings: SettingsRepository) {
     ): Response {
         return execute(key, priority, timeoutMs, deduplicate = true) {
             val call = client.newCall(request)
-            try {
-                val response = call.execute()
-                when {
-                    response.code == 429 -> {
-                        val retryAfter = response.header("Retry-After")?.toLongOrNull()?.times(1000)
-                        response.close()
-                        rateLimitHits.incrementAndGet()
-                        throw RateLimitException("HTTP 429 rate limited", retryAfter)
-                    }
-                    expectSuccess && !response.isSuccessful -> {
-                        val body = response.body.string().take(300)
-                        val code = response.code
-                        response.close()
-                        // 4xx other than 429 will not improve with retries.
-                        if (code in 400..499) {
-                            throw NonRetryableException(ServerException(code, "HTTP $code: $body"))
-                        }
-                        throw ServerException(code, "HTTP $code: $body")
-                    }
-                    else -> response
+            val response = call.execute()
+            when {
+                response.code == 429 -> {
+                    val retryAfter = response.header("Retry-After")?.toLongOrNull()?.times(1000)
+                    response.close()
+                    rateLimitHits.incrementAndGet()
+                    throw RateLimitException("HTTP 429 rate limited", retryAfter)
                 }
-            } catch (e: IOException) {
-                if (e is RateLimitException || e is NonRetryableException) throw e
-                throw e // transient: retried by the dispatcher
+                expectSuccess && !response.isSuccessful -> {
+                    val code = response.code
+                    val body = response.body?.string().orEmpty().take(300)
+                    response.close()
+                    // 4xx other than 429 will not improve with retries.
+                    if (code in 400..499) {
+                        throw NonRetryableException(ServerException(code, "HTTP $code: $body"))
+                    }
+                    throw ServerException(code, "HTTP $code: $body")
+                }
+                else -> response
             }
         }
     }
@@ -213,96 +224,55 @@ class RequestManager(private val settings: SettingsRepository) {
 
     // region Queue machinery
 
-    private class NonRetryableException(cause: Throwable) : IOException(cause)
-
     private fun enqueue(item: Queued) {
         synchronized(queueLock) {
-            // Highest priority first, FIFO within the same priority.
             queue.addLast(item)
+            // Highest priority first, FIFO within the same priority.
             val sorted = queue.sortedWith(compareBy({ -it.priority.ordinal }, { it.enqueuedAt }))
             queue.clear()
             sorted.forEach { queue.addLast(it) }
         }
         publishStats()
-        dispatcherSignal()
     }
 
-    private fun cancelQueued(item: Queued) {
-        synchronized(queueLock) { queue.remove(item) }
+    private fun cancelQueued(predicate: (Queued) -> Boolean) {
+        synchronized(queueLock) { queue.removeIf(predicate) }
         publishStats()
     }
 
-    private var signal = CompletableDeferred<Unit>()
-
-    private fun dispatcherSignal() {
-        val s = synchronized(signal) { signal }
-        if (!s.isCompleted) s.complete(Unit)
-    }
-
-    private suspend fun awaitSignal(): Unit = synchronized(signal) { signal }.await()
-
-    init {
-        // Single dispatcher: respects the sliding window, then hands off execution
-        // to the pool so a slow call never blocks the queue.
+    private fun launchAttempt(item: Queued) {
         scope.launch {
-            while (true) {
-                val next = synchronized(queueLock) { queue.firstOrNull() }
-                if (next == null) {
-                    val s = synchronized(signal) {
-                        if (queue.isNotEmpty()) null else CompletableDeferred<Unit>().also { signal = it }
-                    }
-                    s?.await()
-                    continue
-                }
-
-                val waitMs = timeUntilSlot()
-                if (waitMs > 0) {
-                    delay(waitMs)
-                    continue
-                }
-
-                val item = synchronized(queueLock) {
-                    if (queue.isNotEmpty() && queue.first() == next) queue.removeFirst() else null
-                } ?: continue
-
-                recordDispatch()
+            try {
+                val result = withTimeout(item.timeoutMs) { item.work() }
+                item.deferred.complete(result)
+            } catch (t: Throwable) {
+                if (item.deferred.isCancelled) return@launch
+                handleFailure(item, t)
+            } finally {
                 publishStats()
-
-                scope.launch {
-                    runAttempt(item)
-                }
             }
         }
     }
 
-    private suspend fun runAttempt(item: Queued) {
-        try {
-            item.block()
-        } catch (c: CancellationException) {
-            if (!item.deferred.isCompleted) item.deferred.completeExceptionally(c)
-            return
-        } catch (t: Throwable) {
-            val attempt = item.attempt + 1
-            val retryable = t !is NonRetryableException
-            val canRetry = retryable && attempt <= MAX_RETRIES && !item.deferred.isCancelled
+    private fun handleFailure(item: Queued, t: Throwable) {
+        val attempt = item.attempt + 1
+        val retryable = t !is NonRetryableException
+        val canRetry = retryable && attempt <= MAX_RETRIES && !item.deferred.isCancelled
 
-            if (canRetry) {
-                val backoff = backoffFor(t, attempt)
-                log(item.key, "attempt $attempt failed (${t.message}); retrying in ${backoff}ms")
-                scope.launch {
-                    delay(backoff)
-                    if (!item.deferred.isCancelled) {
-                        enqueue(item.copy(attempt = attempt))
-                    } else {
-                        item.deferred.completeExceptionally(t)
-                    }
+        if (canRetry) {
+            val backoff = backoffFor(t, attempt)
+            log(item.key, "attempt $attempt failed (${t.message}); retrying in ${backoff}ms")
+            scope.launch {
+                delay(backoff)
+                if (!item.deferred.isCancelled) {
+                    enqueue(item.copy(attempt = attempt))
+                } else {
+                    item.deferred.completeExceptionally(t)
                 }
-            } else {
-                log(item.key, "failed permanently: ${t.message}")
-                if (!item.deferred.isCompleted) item.deferred.completeExceptionally(t)
             }
-        } finally {
-            publishStats()
+        } else {
+            log(item.key, "failed permanently: ${t.message}")
+            item.deferred.completeExceptionally(t)
         }
     }
 
@@ -367,5 +337,4 @@ class RequestManager(private val settings: SettingsRepository) {
     }
 
     // endregion
-
 }

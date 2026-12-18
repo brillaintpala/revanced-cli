@@ -58,8 +58,6 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          build-cache-enabled: true
 
       - name: Resolve version from tag
         if: startsWith(github.ref, 'refs/tags/edu-player-v')

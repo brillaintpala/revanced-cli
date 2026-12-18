@@ -1,5 +1,7 @@
 package app.revanced.eduplayer.ai
 
+import app.revanced.eduplayer.net.jsonBody
+
 import android.content.Context
 import app.revanced.eduplayer.data.SettingsRepository
 import app.revanced.eduplayer.net.RequestManager
@@ -142,7 +144,7 @@ class CaptionTranslator(
             .url("${settings.apiBaseUrl}/chat/completions")
             .header("Authorization", "Bearer ${settings.apiKey ?: ""}")
             .header("Content-Type", "application/json")
-            .post(payload.toString().toRequestBody())
+            .post(payload.toString().jsonBody())
             .build()
 
         val response = requestManager.http(
@@ -152,7 +154,7 @@ class CaptionTranslator(
             request = request,
         )
 
-        val body = response.use { it.body.string() }
+        val body = response.use { it.body?.string().orEmpty() }
         val content = JSONObject(body)
             .getJSONArray("choices").getJSONObject(0)
             .getJSONObject("message").optString("content", "")
@@ -200,7 +202,7 @@ class CaptionTranslator(
             .url("${settings.apiBaseUrl}/chat/completions")
             .header("Authorization", "Bearer ${settings.apiKey ?: ""}")
             .header("Content-Type", "application/json")
-            .post(payload.toString().toRequestBody())
+            .post(payload.toString().jsonBody())
             .build()
 
         return try {
@@ -208,7 +210,7 @@ class CaptionTranslator(
                 key = "translate:strict:${batch.hashCode()}",
                 request = request,
                 timeoutMs = TRANSLATE_TIMEOUT_MS,
-            ).use { it.body.string() }
+            ).use { it.body?.string().orEmpty() }
 
             val content = JSONObject(body)
                 .getJSONArray("choices").getJSONObject(0)
@@ -252,18 +254,16 @@ class CaptionTranslator(
         return "${videoId}_${source}_${target}_$digest"
     }
 
-    private fun readCache(key: String): List<String>? = withContext(Dispatchers.IO) {
+    private suspend fun readCache(key: String): List<String>? = withContext(Dispatchers.IO) {
         val f = File(cacheDir, "$key.txt")
         if (!f.exists()) return@withContext null
         runCatching { f.readLines() }.getOrNull()
     }
 
-    private fun writeCache(key: String, lines: List<String>) = withContext(Dispatchers.IO) {
+    private suspend fun writeCache(key: String, lines: List<String>) = withContext(Dispatchers.IO) {
         runCatching { File(cacheDir, "$key.txt").writeText(lines.joinToString("\n")) }
     }
 
     // endregion
 
-    private fun String.toRequestBody() =
-        okhttp3.RequestBody.toRequestBody(toByteArray(Charsets.UTF_8))
 }

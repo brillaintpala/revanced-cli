@@ -1,5 +1,7 @@
 package app.revanced.eduplayer.youtube
 
+import app.revanced.eduplayer.net.jsonBody
+
 import app.revanced.eduplayer.net.RequestManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -58,13 +60,13 @@ class YouTubeClient(private val requestManager: RequestManager) {
                 .url("$INNERTUBE_BASE/search?prettyPrint=false")
                 .header("User-Agent", USER_AGENT)
                 .header("Content-Type", "application/json")
-                .post(payload.toRequestBody())
+                .post(payload.jsonBody())
                 .build()
 
             val body = requestManager.http(
                 key = "yt:search:${query.hashCode()}:${continuation?.hashCode() ?: 0}",
                 request = request,
-            ).use { it.body.string() }
+            ).use { it.body?.string().orEmpty() }
 
             parseSearchPage(body)
         }
@@ -83,7 +85,7 @@ class YouTubeClient(private val requestManager: RequestManager) {
                 key = "yt:suggest:$prefix",
                 request = request,
                 timeoutMs = 8_000,
-            ).use { it.body.string() }
+            ).use { it.body?.string().orEmpty() }
 
             runCatching {
                 val arr = JSONArray(body)
@@ -200,14 +202,14 @@ class YouTubeClient(private val requestManager: RequestManager) {
                 .url("$INNERTUBE_BASE/player?prettyPrint=false")
                 .header("User-Agent", USER_AGENT)
                 .header("Content-Type", "application/json")
-                .post(payload.toRequestBody())
+                .post(payload.jsonBody())
                 .build()
 
             val body = requestManager.http(
                 key = "yt:player:$videoId",
                 request = request,
                 timeoutMs = 20_000,
-            ).use { it.body.string() }
+            ).use { it.body?.string().orEmpty() }
 
             parsePlayerResponse(videoId, body)
         }
@@ -303,7 +305,7 @@ class YouTubeClient(private val requestManager: RequestManager) {
                 key = "yt:captions:${track.languageCode}:${track.baseUrl.hashCode()}",
                 request = request,
                 timeoutMs = 20_000,
-            ).use { it.body.string() }
+            ).use { it.body?.string().orEmpty() }
 
             parseJson3Captions(body)
         }
@@ -423,8 +425,6 @@ class YouTubeClient(private val requestManager: RequestManager) {
         return null
     }
 
-    private fun String.toRequestBody() =
-        okhttp3.RequestBody.toRequestBody(toByteArray(Charsets.UTF_8))
 
     // endregion
 

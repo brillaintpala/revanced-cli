@@ -22,7 +22,7 @@ class EduPlayerApp : Application() {
         super.onCreate()
         instance = this
         settings = SettingsRepository(this)
-        requestManager = RequestManager(settings)
+        requestManager = RequestManager()
         aiDecider = AiDecider(this, settings, requestManager)
     }
 

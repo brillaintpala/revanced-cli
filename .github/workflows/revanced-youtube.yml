@@ -114,24 +114,73 @@ jobs:
 
       - name: Download YouTube APK
         run: |
-          VER="${YT_VERSION:-latest}"
-          URL="https://d.apkpure.com/b/APK/com.google.android.youtube?version=$VER"
-          echo "GET $URL"
-          HTTP=$(curl -L -sS --retry 3 -o youtube-raw.bin -w "%{http_code}" "$URL" || echo "000")
-          echo "HTTP $HTTP"
-          file youtube-raw.bin
-          if ! unzip -l youtube-raw.bin >/dev/null 2>&1; then
-            echo "::error::Download is not a ZIP/APK (HTTP $HTTP, first bytes: $(head -c 100 youtube-raw.bin))"
+          set -euo pipefail
+          VER="${YT_VERSION:-}"
+          echo "::notice::Target YouTube version: ${VER:-latest}"
+          UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+          got=0
+
+          # Source 1: apkeep (uses APKPure's API, avoids the Cloudflare HTML wall).
+          # Note: APKPure is a third-party mirror; apkeep requires explicitly
+          # acknowledging that risk (-o acknowledge_dangers=true).
+          if curl -fsSL --retry 2 --max-time 120 -o /tmp/apkeep \
+            "https://github.com/EFForg/apkeep/releases/download/1.1.0/apkeep-x86_64-unknown-linux-gnu"; then
+            chmod +x /tmp/apkeep
+            mkdir -p dl
+            set +e
+            if [ -n "$VER" ]; then
+              /tmp/apkeep -a "com.google.android.youtube@$VER" -d apk-pure \
+                -o 'acknowledge_dangers=true' dl 2>&1 | tee /tmp/apkeep.log
+            fi
+            APKF=$(find dl -maxdepth 1 \( -name '*.apk' -o -name '*.xapk' \) -print -quit 2>/dev/null)
+            if [ -z "$APKF" ]; then
+              /tmp/apkeep -a com.google.android.youtube -d apk-pure \
+                -o 'acknowledge_dangers=true' dl 2>&1 | tee -a /tmp/apkeep.log
+              APKF=$(find dl -maxdepth 1 \( -name '*.apk' -o -name '*.xapk' \) -print -quit 2>/dev/null)
+            fi
+            set -e
+            if [ -n "$APKF" ]; then
+              cp "$APKF" youtube-raw.bin
+              got=1
+              echo "::notice::apkeep downloaded $(basename "$APKF") ($(stat -c%s youtube-raw.bin) bytes)"
+            else
+              echo "::warning::apkeep produced no file: $(tail -5 /tmp/apkeep.log 2>/dev/null | tr '\n' ' ')"
+            fi
+          else
+            echo "::warning::could not fetch apkeep binary"
+          fi
+
+          # Source 2: direct APKPure CDN with browser-like headers.
+          if [ "$got" -eq 0 ]; then
+            for u in \
+              "https://d.apkpure.com/b/APK/com.google.android.youtube?version=${VER:-latest}" \
+              "https://d.apkpure.com/b/APK/com.google.android.youtube?version=latest"; do
+              http=$(curl -L -sS --retry 2 --max-time 300 -A "$UA" \
+                -H 'Accept: application/vnd.android.package-archive,application/octet-stream,*/*' \
+                -H 'Referer: https://apkpure.com/' \
+                -o youtube-raw.bin -w '%{http_code}' "$u" || echo 000)
+              if unzip -l youtube-raw.bin >/dev/null 2>&1; then
+                got=1
+                echo "::notice::direct CDN OK $u (HTTP $http)"
+                break
+              fi
+              echo "::warning::direct CDN failed $u (HTTP $http)"
+            done
+          fi
+
+          if [ "$got" -ne 1 ]; then
+            echo "::error::All YouTube APK sources failed (apkeep + APKPure CDN)"
             exit 1
           fi
+
           if unzip -l youtube-raw.bin | grep -q "AndroidManifest.xml"; then
             mv youtube-raw.bin youtube.apk
           else
             echo "::warning::Downloaded a bundle (XAPK/APKS); extracting base.apk only"
             mkdir -p xapk
             unzip -o youtube-raw.bin 'base.apk' -d xapk >/dev/null 2>&1 \
-              || unzip -o youtube-raw.bin '*.apk' -d xapk >/dev/null 2>&1
-            BASE=$(find xapk -name '*.apk' | head -1)
+              || unzip -o youtube-raw.bin '*.apk' -d xapk >/dev/null 2>&1 || true
+            BASE=$(find xapk -name '*.apk' | head -1 || true)
             if [ -z "$BASE" ]; then
               echo "::error::No APK found inside the downloaded bundle"
               exit 1

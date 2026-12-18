@@ -73,7 +73,7 @@ jobs:
           RC=${PIPESTATUS[0]}
           set -e
           if [ $RC -ne 0 ]; then
-            MSG=$(head -c 3000 /tmp/edu-build.log | awk '{printf "%s%%0A", $0}')
+            MSG=$(tail -c 3500 /tmp/edu-build.log | awk '{printf "%s%%0A", $0}')
             echo "::error title=Edu patches build failed (rc=$RC)::${MSG}"
             exit $RC
           fi
@@ -94,7 +94,7 @@ jobs:
           RC=${PIPESTATUS[0]}
           set -e
           if [ $RC -ne 0 ]; then
-            MSG=$(head -c 3000 /tmp/official-build.log | awk '{printf "%s%%0A", $0}')
+            MSG=$(tail -c 3500 /tmp/official-build.log | awk '{printf "%s%%0A", $0}')
             echo "::error title=Official patches build failed (rc=$RC)::${MSG}"
             exit $RC
           fi

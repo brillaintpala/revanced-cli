@@ -1,0 +1,3 @@
+# Keep the wrapper start script on lf so it runs on Linux/macOS CI.
+/gradlew text eol=lf
+*.bat  text eol=crlf

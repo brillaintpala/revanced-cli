@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Simple graduation-cap + play glyph, drawn as vectors so no PNG assets are needed. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Cap -->
+    <path
+        android:fillColor="#FFCC00"
+        android:pathData="M54,30 L86,44 L54,58 L22,44 Z" />
+    <!-- Book body -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M34,50 L34,68 C34,68 42,62 54,62 C66,62 74,68 74,68 L74,50 L54,58 Z" />
+    <!-- Play triangle -->
+    <path
+        android:fillColor="#FFCC00"
+        android:pathData="M48,72 L64,81 L48,90 Z" />
+</vector>

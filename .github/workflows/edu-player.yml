@@ -1,0 +1,94 @@
+name: Edu Player
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - arena/d1bebddc-revanced-cli
+    tags:
+      - "edu-player-v*"
+    paths:
+      - "edu-player/**"
+      - ".github/workflows/edu-player.yml"
+  pull_request:
+    paths:
+      - "edu-player/**"
+      - ".github/workflows/edu-player.yml"
+
+concurrency:
+  group: edu-player-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+          build-cache-enabled: true
+
+      - name: Resolve version from tag
+        if: startsWith(github.ref, 'refs/tags/edu-player-v')
+        run: |
+          VERSION="${GITHUB_REF_NAME#edu-player-v}"
+          CODE=$(echo "$VERSION" | awk -F. '{print ($1+0)*10000 + ($2+0)*100 + ($3+0)}')
+          echo "EDU_PLAYER_VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "EDU_PLAYER_VERSION_CODE=$CODE" >> "$GITHUB_ENV"
+
+      - name: Run unit tests
+        working-directory: edu-player
+        run: ./gradlew --no-daemon testDebugUnitTest
+
+      - name: Generate ephemeral release keystore
+        if: startsWith(github.ref, 'refs/tags/edu-player-v')
+        run: |
+          KEYSTORE="${RUNNER_TEMP}/edu-player.jks"
+          keytool -genkeypair -v -keystore "$KEYSTORE" \
+            -storepass android -keypass android \
+            -alias edu -keyalg RSA -keysize 2048 -validity 1 \
+            -dname "CN=ReVanced Edu Player CI, OU=CI, O=ReVanced, L=NA, S=NA, C=NA"
+          echo "EDU_PLAYER_KEYSTORE=$KEYSTORE" >> "$GITHUB_ENV"
+          echo "EDU_PLAYER_KEYSTORE_PASSWORD=android" >> "$GITHUB_ENV"
+          echo "EDU_PLAYER_KEY_ALIAS=edu" >> "$GITHUB_ENV"
+          echo "EDU_PLAYER_KEY_PASSWORD=android" >> "$GITHUB_ENV"
+
+      - name: Build APK
+        working-directory: edu-player
+        run: ./gradlew --no-daemon assembleRelease assembleDebug
+
+      - name: Upload APK (debug build artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: edu-player-apk
+          path: |
+            edu-player/app/build/outputs/apk/debug/*.apk
+            edu-player/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/edu-player-v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          APK=$(ls edu-player/app/build/outputs/apk/release/*.apk | head -1)
+          gh release create "$GITHUB_REF_NAME" "$APK" \
+            --title "ReVanced Edu Player ${GITHUB_REF_NAME#edu-player-v}" \
+            --notes "Educational YouTube player APK. See edu-player/README.md for API configuration." \
+            --verify-tag

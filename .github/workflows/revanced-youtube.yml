@@ -61,7 +61,7 @@ jobs:
       - name: Build ReVanced CLI
         run: |
           ./gradlew --no-daemon shadowJar
-          CLI_JAR=$(ls build/libs/revanced-cli-*-all.jar | head -1)
+          CLI_JAR=$(ls "$PWD"/build/libs/revanced-cli-*-all.jar | head -1)
           echo "CLI_JAR=$CLI_JAR" >> "$GITHUB_ENV"
           echo "Built $CLI_JAR"
 

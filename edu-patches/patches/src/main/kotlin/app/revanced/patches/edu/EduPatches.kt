@@ -46,8 +46,19 @@ val eduBrandingPatch = resourcePatch(
             }
             when {
                 label.isNullOrEmpty() -> Unit // No label declared; string fallback below.
-                label.startsWith("@string/") -> stringTargets += label.removePrefix("@string/")
-                label.startsWith("@") -> Unit // Non-string resource; string fallback below.
+                label.startsWith("@string/") -> {
+                    // String reference — rewrite both the manifest (literal
+                    // wins over any later string-level edit) and the string.
+                    stringTargets += label.removePrefix("@string/")
+                    application.setAttribute("android:label", NEW_LABEL)
+                    renamed = true
+                }
+                label.startsWith("@") -> {
+                    // Numeric resource id (the decoded manifest keeps @0x… ids).
+                    // A literal label overrides whatever that resource resolves to.
+                    application.setAttribute("android:label", NEW_LABEL)
+                    renamed = true
+                }
                 else -> {
                     // Literal label — replace it directly.
                     application.setAttribute("android:label", NEW_LABEL)
@@ -70,14 +81,19 @@ val eduBrandingPatch = resourcePatch(
             }
         }
 
-        // 3) Last resort: rewrite any default string whose value is exactly
-        //    "YouTube" (the launcher label almost always is one of them).
-        if (!renamed && get("res/values/strings.xml").exists()) {
+        // 3) String-level belt and braces: rewrite default strings whose value
+        //    is exactly the stock label or ReVanced's branding (covers the case
+        //    where the official branding patch edits the string after us).
+        if (get("res/values/strings.xml").exists()) {
             document("res/values/strings.xml").use { document ->
                 val nodes = document.getElementsByTagName("string")
                 for (i in 0 until nodes.length) {
                     val element = nodes.item(i) as? Element ?: continue
-                    if (element.textContent?.trim() == "YouTube") {
+                    val v = element.textContent?.trim()
+                    if (v == "YouTube" || v == "YouTube ReVanced") {
+                        element.textContent = NEW_LABEL
+                        renamed = true
+                    } else if (element.getAttribute("name") in stringTargets) {
                         element.textContent = NEW_LABEL
                         renamed = true
                     }

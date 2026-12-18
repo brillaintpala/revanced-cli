@@ -95,12 +95,13 @@ jobs:
             echo "::error title=Edu patches build failed (rc=$RC)::${MSG}"
             exit $RC
           fi
-          find . -name "*.rvp"
-          EDU_RVP=$(find . -name "*.rvp" | head -1)
+          find . -name "*.rvp" -printf '%s %p\n' | while IFS= read -r l; do echo "::notice::edu rvp candidate: $l"; done
+          EDU_RVP=$(find . -name "*.rvp" -printf '%s %p\n' | sort -rn | head -1 | cut -d' ' -f2-)
           if [ -z "$EDU_RVP" ]; then
             echo "::error::edu patches build produced no .rvp bundle"
             exit 1
           fi
+          echo "::notice::selected edu bundle: $EDU_RVP"
           echo "EDU_RVP=$PWD/$EDU_RVP" >> "$GITHUB_ENV"
           java -jar "$CLI_JAR" list-patches -p "$EDU_RVP" -b > /tmp/list-edu.log 2>&1
           LRC=$?
@@ -273,6 +274,10 @@ jobs:
           echo "::notice title=stage 2 log tail::${MSG}"
           if [ $RC -ne 0 ]; then
             exit $RC
+          fi
+          if ! grep -q "Educational branding.*succeeded" /tmp/patch2.log; then
+            echo "::error title=Edu patch not applied::stage 2 log has no 'Educational branding succeeded' line"
+            exit 1
           fi
 
       - name: Verify patched APK

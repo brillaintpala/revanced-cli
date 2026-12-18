@@ -1,0 +1,147 @@
+name: ReVanced YouTube (edu base)
+
+# Builds "YouTube ReVanced Edu": the official ReVanced patches (GitLab mirror)
+# plus this repository's custom edu patches, applied to a real YouTube APK
+# with this repository's ReVanced CLI.
+#
+# Manual trigger only, and the patched APK is uploaded as a workflow artifact
+# (never as a public release) to avoid redistributing Google's APK.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  patch:
+    name: Patch YouTube with ReVanced + edu patches
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ORG_GRADLE_PROJECT_githubPackagesUsername: ${{ github.actor }}
+      ORG_GRADLE_PROJECT_githubPackagesPassword: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install build tools
+        run: sdkmanager "build-tools;35.0.0" >/dev/null
+
+      - name: Build ReVanced CLI
+        run: |
+          ./gradlew --no-daemon shadowJar
+          CLI_JAR=$(ls build/libs/revanced-cli-*-all.jar | head -1)
+          echo "CLI_JAR=$CLI_JAR" >> "$GITHUB_ENV"
+          echo "Built $CLI_JAR"
+
+      - name: Build edu patches
+        working-directory: edu-patches
+        run: |
+          ./gradlew --no-daemon build
+          find . -name "*.rvp"
+          EDU_RVP=$(find . -name "*.rvp" | head -1)
+          if [ -z "$EDU_RVP" ]; then
+            echo "::error::edu patches build produced no .rvp bundle"
+            exit 1
+          fi
+          echo "EDU_RVP=$PWD/$EDU_RVP" >> "$GITHUB_ENV"
+
+      - name: Fetch and build official ReVanced patches
+        run: |
+          git clone --depth 1 https://gitlab.com/revanced/revanced-patches.git /tmp/official-patches
+          cd /tmp/official-patches
+          ./gradlew --no-daemon build
+          OFFICIAL_RVP=$(find . -name "*.rvp" | head -1)
+          if [ -z "$OFFICIAL_RVP" ]; then
+            echo "::error::official patches build produced no .rvp bundle"
+            exit 1
+          fi
+          echo "OFFICIAL_RVP=/tmp/official-patches/${OFFICIAL_RVP#./}" >> "$GITHUB_ENV"
+
+      - name: Determine supported YouTube version
+        run: |
+          VERSION=$(grep -rh -A2 "com\.google\.android\.youtube" /tmp/official-patches --include='*.kt' 2>/dev/null \
+            | grep -oE '"[0-9]+(\.[0-9]+)+"' | tr -d '"' | sort -uV | tail -1)
+          echo "Latest YouTube version declared by official patches: ${VERSION:-none}"
+          echo "YT_VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Download YouTube APK
+        run: |
+          VER="${YT_VERSION:-latest}"
+          URL="https://d.apkpure.com/b/APK/com.google.android.youtube?version=$VER"
+          echo "GET $URL"
+          HTTP=$(curl -L -sS --retry 3 -o youtube-raw.bin -w "%{http_code}" "$URL" || echo "000")
+          echo "HTTP $HTTP"
+          file youtube-raw.bin
+          if ! unzip -l youtube-raw.bin >/dev/null 2>&1; then
+            echo "::error::Download is not a ZIP/APK (HTTP $HTTP, first bytes: $(head -c 100 youtube-raw.bin))"
+            exit 1
+          fi
+          if unzip -l youtube-raw.bin | grep -q "AndroidManifest.xml"; then
+            mv youtube-raw.bin youtube.apk
+          else
+            echo "::warning::Downloaded a bundle (XAPK/APKS); extracting base.apk only"
+            mkdir -p xapk
+            unzip -o youtube-raw.bin 'base.apk' -d xapk >/dev/null 2>&1 \
+              || unzip -o youtube-raw.bin '*.apk' -d xapk >/dev/null 2>&1
+            BASE=$(find xapk -name '*.apk' | head -1)
+            if [ -z "$BASE" ]; then
+              echo "::error::No APK found inside the downloaded bundle"
+              exit 1
+            fi
+            cp "$BASE" youtube.apk
+          fi
+          unzip -l youtube.apk | head -5
+
+      - name: Patch with ReVanced + edu patches
+        run: |
+          set +e
+          java -jar "$CLI_JAR" patch \
+            -p "$OFFICIAL_RVP" -b \
+            -p "$EDU_RVP" -b \
+            -o youtube-revanced-edu.apk \
+            youtube.apk
+          RC=$?
+          set -e
+          if [ $RC -ne 0 ]; then
+            echo "::warning::Strict compatibility patching failed (rc=$RC); retrying with --force"
+            java -jar "$CLI_JAR" patch \
+              -p "$OFFICIAL_RVP" -b \
+              -p "$EDU_RVP" -b \
+              -f \
+              -o youtube-revanced-edu.apk \
+              youtube.apk
+          fi
+
+      - name: Verify patched APK
+        run: |
+          ls -la youtube-revanced-edu.apk
+          unzip -l youtube-revanced-edu.apk | grep -E "classes.dex|AndroidManifest.xml"
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/aapt2" dump badging youtube-revanced-edu.apk | grep -E "^package:|^application-label" | head -5
+          "$BT/apksigner" verify --min-sdk-version 26 youtube-revanced-edu.apk
+          echo "signature OK"
+          sha256sum youtube-revanced-edu.apk
+          SIZE=$(stat -c%s youtube-revanced-edu.apk)
+          echo "::notice::youtube-revanced-edu.apk size=$SIZE"
+
+      - name: Upload patched APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: youtube-revanced-edu
+          path: youtube-revanced-edu.apk
+          retention-days: 30

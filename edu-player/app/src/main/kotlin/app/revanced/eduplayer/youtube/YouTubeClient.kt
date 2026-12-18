@@ -44,6 +44,9 @@ class YouTubeClient(private val requestManager: RequestManager) {
     // region Search
 
     /** Runs a YouTube search and returns the first page of video results. */
+    /** Visitor identity captured from search responses, replayed on /player. */
+    private var visitorData: String = ""
+
     suspend fun search(query: String, continuation: String? = null): SearchPage =
         withContext(Dispatchers.IO) {
             val payload = buildString {
@@ -67,6 +70,16 @@ class YouTubeClient(private val requestManager: RequestManager) {
                 key = "yt:search:${query.hashCode()}:${continuation?.hashCode() ?: 0}",
                 request = request,
             ).use { it.body?.string().orEmpty() }
+
+            // Carry the visitor identity from search into the player endpoint;
+            // without it the player call is much more likely to trip YouTube's
+            // bot check on non-residential IPs.
+            runCatching {
+                JSONObject(body).optJSONObject("responseContext")
+                    ?.optString("visitorData")
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { visitorData = it }
+            }
 
             parseSearchPage(body)
         }
@@ -223,6 +236,7 @@ class YouTubeClient(private val requestManager: RequestManager) {
 
     private fun playerContextJson(client: PlayerClient): String = JSONObject().apply {
         put("context", JSONObject().apply {
+            if (visitorData.isNotEmpty()) put("visitorData", visitorData)
             put("client", JSONObject().apply {
                 put("clientName", client.name)
                 put("clientVersion", client.version)
@@ -265,8 +279,12 @@ class YouTubeClient(private val requestManager: RequestManager) {
                         .url("$INNERTUBE_BASE/player?prettyPrint=false")
                         .header("User-Agent", client.userAgent)
                         .header("Content-Type", "application/json")
+                        .header("Cookie", "CONSENT=YES+1")
                         .header("X-Youtube-Client-Name", clientNumericName(client.name))
                         .header("X-Youtube-Client-Version", client.version)
+                        .apply {
+                            if (visitorData.isNotEmpty()) header("X-Goog-Visitor-Id", visitorData)
+                        }
                         .post(payload.jsonBody())
                         .build()
 

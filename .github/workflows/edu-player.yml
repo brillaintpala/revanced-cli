@@ -72,7 +72,7 @@ jobs:
         run: |
           set -o pipefail
           ./gradlew --no-daemon testDebugUnitTest 2>&1 | tee /tmp/gradle-test.log || {
-            echo "::error title=Build/test failed::$(grep -E '^e: |FAILED|AssertionError|expected:|error:' /tmp/gradle-test.log | head -50 | tr '\n' ' | ')"
+            echo "::error title=Build/test failed::$(grep -E '^e: |FAILED|AssertionError|expected:|error:' -A 2 /tmp/gradle-test.log | head -60 | tr '\n' ' | ')"
             exit 1
           }
 

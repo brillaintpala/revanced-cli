@@ -102,6 +102,14 @@ class RequestManager {
     private val _log = MutableStateFlow<List<LogEntry>>(emptyList())
     val log: StateFlow<List<LogEntry>> = _log
 
+    /**
+     * Test hook: invoked sequentially from the single dispatcher thread right
+     * after an item is dispatched (i.e. after it left the priority queue).
+     * Production code never sets this.
+     */
+    @Volatile
+    var dispatchListener: ((key: String, priority: Priority) -> Unit)? = null
+
     val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
@@ -128,6 +136,7 @@ class RequestManager {
                 } ?: continue
                 recordDispatch()
                 publishStats()
+                dispatchListener?.invoke(item.key, item.priority)
                 launchAttempt(item)
             }
         }

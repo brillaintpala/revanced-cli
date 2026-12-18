@@ -9,6 +9,11 @@ name: ReVanced YouTube (edu base)
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - arena/d1bebddc-revanced-cli
+    paths:
+      - .github/workflows/revanced-youtube.yml
 
 permissions:
   contents: read

@@ -68,7 +68,17 @@ jobs:
       - name: Build edu patches
         working-directory: edu-patches
         run: |
-          ./gradlew --no-daemon build
+          set +e
+          ./gradlew --no-daemon build 2>&1 | tee /tmp/edu-build.log
+          RC=${PIPESTATUS[0]}
+          set -e
+          if [ $RC -ne 0 ]; then
+            sed -n '/What went wrong/,/^\* Try:/p' /tmp/edu-build.log | head -30 \
+              | while IFS= read -r l; do echo "::error title=Edu patches build::$l"; done
+            grep -E "^e: |Plugin \[|Could not|error:" /tmp/edu-build.log | head -20 \
+              | while IFS= read -r l; do echo "::error title=Edu patches build::$l"; done
+            exit $RC
+          fi
           find . -name "*.rvp"
           EDU_RVP=$(find . -name "*.rvp" | head -1)
           if [ -z "$EDU_RVP" ]; then
@@ -81,7 +91,17 @@ jobs:
         run: |
           git clone --depth 1 https://gitlab.com/revanced/revanced-patches.git /tmp/official-patches
           cd /tmp/official-patches
-          ./gradlew --no-daemon build
+          set +e
+          ./gradlew --no-daemon build 2>&1 | tee /tmp/official-build.log
+          RC=${PIPESTATUS[0]}
+          set -e
+          if [ $RC -ne 0 ]; then
+            sed -n '/What went wrong/,/^\* Try:/p' /tmp/official-build.log | head -30 \
+              | while IFS= read -r l; do echo "::error title=Official patches build::$l"; done
+            grep -E "^e: |Plugin \[|Could not|error:" /tmp/official-build.log | head -20 \
+              | while IFS= read -r l; do echo "::error title=Official patches build::$l"; done
+            exit $RC
+          fi
           OFFICIAL_RVP=$(find . -name "*.rvp" | head -1)
           if [ -z "$OFFICIAL_RVP" ]; then
             echo "::error::official patches build produced no .rvp bundle"
